@@ -1,0 +1,350 @@
+import { getSettingsMap, getTodayStr, getWeekBounds } from './db.js';
+import { resolveSafeDataPath } from './storage.js';
+import fs from 'node:fs';
+
+export function isLocalEndpoint(baseUrl = '') {
+  return /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?/i.test(String(baseUrl).trim());
+}
+
+export function isAiConfigured(settings) {
+  const baseUrl = (settings.ai_base_url || '').trim();
+  const apiKey = (settings.ai_api_key || '').trim();
+  if (!baseUrl) return false;
+  return Boolean(apiKey) || isLocalEndpoint(baseUrl);
+}
+
+function buildCompletionsUrl(baseUrl) {
+  const trimmed = String(baseUrl || '').trim().replace(/\/+$/, '');
+  if (trimmed.endsWith('/chat/completions')) return trimmed;
+  return `${trimmed}/chat/completions`;
+}
+
+export async function callChatCompletions({ baseUrl, apiKey, model, messages, temperature = 0.5, maxTokens = 1200 }) {
+  const url = buildCompletionsUrl(baseUrl);
+  const headers = { 'Content-Type': 'application/json' };
+  if (apiKey && apiKey.trim()) {
+    headers.Authorization = `Bearer ${apiKey.trim()}`;
+  }
+
+  let res;
+  try {
+    res = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        model: model || 'deepseek-chat',
+        messages,
+        temperature,
+        max_tokens: maxTokens,
+      }),
+      signal: AbortSignal.timeout(45000),
+    });
+  } catch (err) {
+    throw new Error(`无法连接到 AI 接口（${url}）：${err.message}`);
+  }
+
+  const rawText = await res.text();
+  if (!res.ok) {
+    if (res.status === 401 || res.status === 403) {
+      throw new Error('API Key 无效或无权限，请检查「设置 -> AI 接口配置」。');
+    }
+    if (res.status === 404) {
+      throw new Error('AI 接口地址或模型名称不正确（404），请确认 Base URL（通常以 /v1 结尾）和模型名。');
+    }
+    if (res.status === 429) {
+      throw new Error('AI 接口触发频率限制或余额不足（429），请稍后重试。');
+    }
+    throw new Error(`AI 接口返回异常（HTTP ${res.status}）：${rawText.slice(0, 220)}`);
+  }
+
+  let data;
+  try {
+    data = JSON.parse(rawText);
+  } catch {
+    throw new Error('AI 接口返回的不是有效的 JSON 格式。');
+  }
+
+  const content = data?.choices?.[0]?.message?.content;
+  if (!content) {
+    throw new Error('AI 接口返回内容为空。');
+  }
+  return String(content).trim();
+}
+
+export async function testAiConnection({ baseUrl, apiKey, model }) {
+  if (!baseUrl || !baseUrl.trim()) {
+    throw new Error('请填写接口地址（Base URL）');
+  }
+  if (!apiKey?.trim() && !isLocalEndpoint(baseUrl)) {
+    throw new Error('请填写 API Key（本地 Ollama 地址可留空）');
+  }
+  const t0 = Date.now();
+  const reply = await callChatCompletions({
+    baseUrl,
+    apiKey,
+    model,
+    messages: [{ role: 'user', content: '请只回复“连接正常”四个字。' }],
+    temperature: 0,
+    maxTokens: 24,
+  });
+  return { ok: true, reply, latencyMs: Date.now() - t0 };
+}
+
+function extractJsonFromText(text) {
+  const cleaned = String(text || '').trim();
+  const fenced = cleaned.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = fenced ? fenced[1].trim() : cleaned;
+  return JSON.parse(candidate);
+}
+
+export function buildWeeklyMetrics(db) {
+  const today = getTodayStr();
+  const { start, end } = getWeekBounds(today);
+  const weekTasks = db.prepare(`
+    SELECT * FROM tasks WHERE due_date >= ? AND due_date <= ? ORDER BY due_date ASC, id ASC
+  `).all(start, end);
+
+  const total = weekTasks.length;
+  const done = weekTasks.filter((t) => t.done === 1).length;
+  const rate = total === 0 ? 0 : Math.round((done / total) * 100);
+  const p0Pending = weekTasks.filter((t) => t.priority === 'P0' && t.done === 0);
+  const goals = db.prepare('SELECT * FROM goals ORDER BY id ASC').all();
+  const reading = db.prepare('SELECT * FROM reading ORDER BY id ASC LIMIT 1').get();
+
+  const byModule = {};
+  for (const t of weekTasks) {
+    if (!byModule[t.module]) byModule[t.module] = { total: 0, done: 0 };
+    byModule[t.module].total += 1;
+    if (t.done === 1) byModule[t.module].done += 1;
+  }
+
+  return { today, start, end, weekTasks, total, done, rate, p0Pending, goals, reading, byModule };
+}
+
+function generateLocalFallbackReview(metrics) {
+  const { total, done, rate, p0Pending, goals, reading } = metrics;
+
+  if (total === 0) {
+    return {
+      highlight: '本周暂未录入任务，你的历史数据与本地知识库保持完好。',
+      issue: '当前本周任务列表为空，尚未形成可执行焦点，建议先添加 1~3 条最想推进的小任务。',
+      advice: '可先确定一个本周重点方向（如科研或阅读），点击“快速添加任务”启动记录；配置 AI API Key 后即可开启深度大模型复盘。',
+    };
+  }
+
+  const topGoal = [...goals].sort((a, b) => b.week_pct - a.week_pct)[0];
+  const lowGoal = [...goals].sort((a, b) => a.week_pct - b.week_pct)[0];
+
+  const highlight = `本周已完成 ${done}/${total} 项任务（执行率 ${rate}%）${topGoal ? `，其中「${topGoal.module_name}」周目标推进最快（${topGoal.week_pct}%）` : ''}${reading ? `，当前书籍《${reading.title}》进度已达 ${reading.progress}%` : ''}。`;
+
+  const issue = p0Pending.length > 0
+    ? `目前仍有 ${p0Pending.length} 项 P0 高优任务待推进（如「${p0Pending[0].title}」），建议集中整块时间优先清空。`
+    : (lowGoal && lowGoal.week_pct < 50
+      ? `P0 任务已清空，但「${lowGoal.module_name}」模块进度偏低（${lowGoal.week_pct}%），容易在忙碌周被忽略。`
+      : '整体执行节奏均衡，注意保持日常作息与本地快照备份习惯。');
+
+  const advice = rate >= 80
+    ? '本周完成度很高，下周可以适当提升科研或阅读任务的深度，并把已完成的资料及时沉淀到知识库。'
+    : '建议明天早上先专注 45 分钟拿下最关键的一项未完成任务，把大目标拆成 20~40 分钟可执行的小步骤。';
+
+  return { highlight, issue, advice };
+}
+
+export async function generateWeeklyReview(db) {
+  const settings = getSettingsMap(db);
+  const metrics = buildWeeklyMetrics(db);
+  const weekLabel = `${metrics.start} ~ ${metrics.end}`;
+  const nowIso = new Date().toISOString();
+
+  let result;
+  let isAi = 0;
+  let modelLabel = '本地统计引擎（未配置 AI Key）';
+
+  if (isAiConfigured(settings)) {
+    const contextText = [
+      `统计周期：${weekLabel}（今日 ${metrics.today}）`,
+      `本周任务：共 ${metrics.total} 项，已完成 ${metrics.done} 项，执行率 ${metrics.rate}%，待完成 P0 有 ${metrics.p0Pending.length} 项。`,
+      `任务明细：`,
+      ...(metrics.weekTasks.length
+        ? metrics.weekTasks.map((t) => `- [${t.done ? '已完成' : '待完成'}] (${t.priority}/${t.module}/${t.due_date}) ${t.title}`)
+        : ['- 本周暂无任务']),
+      `方向进度：`,
+      ...metrics.goals.map((g) => `- ${g.module_name}：周目标「${g.week_goal}」${g.week_pct}%；阶段目标「${g.stage_goal}」${g.stage_pct}%`),
+      metrics.reading ? `当前阅读：《${metrics.reading.title}》进度 ${metrics.reading.progress}%，累计 ${metrics.reading.minutes} 分钟。` : '',
+    ].join('\n');
+
+    const raw = await callChatCompletions({
+      baseUrl: settings.ai_base_url,
+      apiKey: settings.ai_api_key,
+      model: settings.ai_model,
+      messages: [
+        {
+          role: 'system',
+          content: '你是用户的个人长期成长与科研复盘教练。请严格基于提供的真实数据做中文复盘，绝对不要在任务总数为 0 时说“任务已完成”。请只输出严格 JSON：{"highlight":"本周亮点(45-70字)","issue":"当前问题(45-70字)","advice":"下周建议(45-70字)"}',
+        },
+        { role: 'user', content: contextText },
+      ],
+      temperature: 0.4,
+      maxTokens: 500,
+    });
+
+    try {
+      const parsed = extractJsonFromText(raw);
+      result = {
+        highlight: String(parsed.highlight || '').trim() || '已完成 AI 复盘分析。',
+        issue: String(parsed.issue || '').trim() || '暂未发现明显积压问题。',
+        advice: String(parsed.advice || '').trim() || '保持稳健节奏推进核心方向。',
+      };
+    } catch {
+      result = {
+        highlight: raw.slice(0, 120),
+        issue: 'AI 返回了非标准 JSON，已展示原文首段。',
+        advice: '可点击“进入对话”进行更深入的交互式复盘。',
+      };
+    }
+    isAi = 1;
+    modelLabel = settings.ai_model || 'AI';
+  } else {
+    result = generateLocalFallbackReview(metrics);
+  }
+
+  const info = db.prepare(`
+    INSERT INTO ai_reviews (week_label, model, highlight, issue, advice, is_ai, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+  `).run(weekLabel, modelLabel, result.highlight, result.issue, result.advice, isAi, nowIso);
+
+  return db.prepare('SELECT * FROM ai_reviews WHERE id = ?').get(info.lastInsertRowid);
+}
+
+export async function breakdownTasksWithAi(db, promptText, targetDate = getTodayStr()) {
+  const settings = getSettingsMap(db);
+  if (!isAiConfigured(settings)) {
+    const err = new Error('尚未配置 AI API Key。请点击右上角「设置」填写接口地址和 Key（或填本地 Ollama 地址）后再使用 AI 任务拆解。');
+    err.needsConfig = true;
+    throw err;
+  }
+
+  const goals = db.prepare('SELECT module, module_name, week_goal, stage_goal FROM goals').all();
+  const goalCtx = goals.map((g) => `- ${g.module} (${g.module_name}): 周目标「${g.week_goal}」`).join('\n');
+
+  const raw = await callChatCompletions({
+    baseUrl: settings.ai_base_url,
+    apiKey: settings.ai_api_key,
+    model: settings.ai_model,
+    messages: [
+      {
+        role: 'system',
+        content: `你是高效的 GTD 任务拆解助手。根据用户的目标与请求，拆解出 3 到 4 条具体、可在 30-90 分钟内执行的子任务。module 只能是 temp / research / reading / fitness / finance 之一，priority 只能是 P0 / P1 / P2 之一，due_date 默认使用 ${targetDate}。请只输出严格 JSON 数组：[{"title":"...","module":"research","priority":"P1","due_date":"${targetDate}"}]`,
+      },
+      {
+        role: 'user',
+        content: `当前方向目标：\n${goalCtx}\n\n用户需求：${promptText}`,
+      },
+    ],
+    temperature: 0.4,
+    maxTokens: 700,
+  });
+
+  const parsed = extractJsonFromText(raw);
+  if (!Array.isArray(parsed)) {
+    throw new Error('AI 未返回标准任务列表，请重试。');
+  }
+  const allowedModules = new Set(['temp', 'research', 'reading', 'fitness', 'finance']);
+  const allowedPriority = new Set(['P0', 'P1', 'P2']);
+
+  return parsed.slice(0, 6).map((item) => ({
+    title: String(item.title || '').trim(),
+    module: allowedModules.has(item.module) ? item.module : 'research',
+    priority: allowedPriority.has(item.priority) ? item.priority : 'P1',
+    due_date: /^\d{4}-\d{2}-\d{2}$/.test(String(item.due_date || '')) ? item.due_date : targetDate,
+  })).filter((x) => x.title);
+}
+
+export async function summarizeFileWithAi(db, dataDir, fileId) {
+  const settings = getSettingsMap(db);
+  if (!isAiConfigured(settings)) {
+    const err = new Error('尚未配置 AI API Key。请点击右上角「设置」填写接口地址和 Key 后再提取文件摘要。');
+    err.needsConfig = true;
+    throw err;
+  }
+
+  const file = db.prepare('SELECT * FROM files WHERE id = ?').get(fileId);
+  if (!file) throw new Error('文件不存在');
+
+  let content = (file.extracted_text || '').trim();
+  if (!content && file.category === 'text') {
+    try {
+      const abs = resolveSafeDataPath(dataDir, file.rel_path);
+      content = fs.readFileSync(abs, 'utf8').slice(0, 16000);
+    } catch {
+      content = '';
+    }
+  }
+
+  const userPrompt = content
+    ? `文件名：${file.original_name}（分类：${file.module}）\n以下是该文件的文本内容片段：\n\n${content.slice(0, 12000)}\n\n请用中文提炼 3-4 条结构化核心要点，并给出 1 条可落地的后续行动建议。`
+    : `文件名：${file.original_name}（类型：${file.category}，所属模块：${file.module}，大小：${file.size_bytes} 字节）。当前该二进制文件尚未录入可解析纯文本。请说明无法直接读取二进制正文，并基于文件名与所属模块建议用户如何快速记录关键摘录以供后续 AI 问答使用（简短 2-3 句）。`;
+
+  const summary = await callChatCompletions({
+    baseUrl: settings.ai_base_url,
+    apiKey: settings.ai_api_key,
+    model: settings.ai_model,
+    messages: [
+      { role: 'system', content: '你是严谨的个人知识库文献助理，输出清晰精炼的中文摘要。' },
+      { role: 'user', content: userPrompt },
+    ],
+    temperature: 0.3,
+    maxTokens: 600,
+  });
+
+  db.prepare('UPDATE files SET ai_summary = ? WHERE id = ?').run(summary, fileId);
+  return db.prepare('SELECT * FROM files WHERE id = ?').get(fileId);
+}
+
+export async function chatWithAi(db, userMessage, history = []) {
+  const settings = getSettingsMap(db);
+  if (!isAiConfigured(settings)) {
+    const err = new Error('尚未配置 AI API Key。请先点击右上角「设置」配置你的模型接口（支持 DeepSeek、通义千问、Kimi、Gemini 或本地 Ollama）。');
+    err.needsConfig = true;
+    throw err;
+  }
+
+  const metrics = buildWeeklyMetrics(db);
+  const recentFiles = db.prepare('SELECT original_name, module, ai_summary FROM files ORDER BY id DESC LIMIT 6').all();
+  const recentNotes = db.prepare('SELECT folder, title, substr(content, 1, 200) AS snippet FROM notes ORDER BY updated_at DESC LIMIT 5').all();
+
+  const workspaceContext = [
+    `今天是 ${metrics.today}，本周范围 ${metrics.start} ~ ${metrics.end}。`,
+    `本周任务完成情况：${metrics.done}/${metrics.total}（${metrics.rate}%）。`,
+    `当前任务列表：\n${metrics.weekTasks.slice(0, 15).map((t) => `- [${t.done ? '✓' : ' '}] (${t.priority}/${t.module}/${t.due_date}) ${t.title}`).join('\n') || '暂无'}`,
+    `方向目标：\n${metrics.goals.map((g) => `- ${g.module_name}：周目标「${g.week_goal}」(${g.week_pct}%)，阶段目标「${g.stage_goal}」(${g.stage_pct}%)`).join('\n')}`,
+    metrics.reading ? `当前阅读：《${metrics.reading.title}》进度 ${metrics.reading.progress}%` : '',
+    recentFiles.length ? `本地资料库最近文件：\n${recentFiles.map((f) => `- ${f.original_name} (${f.module})${f.ai_summary ? '：' + f.ai_summary.slice(0, 120) : ''}`).join('\n')}` : '',
+    recentNotes.length ? `知识库最近笔记：\n${recentNotes.map((n) => `- [${n.folder}] ${n.title}`).join('\n')}` : '',
+  ].filter(Boolean).join('\n\n');
+
+  const sanitizedHistory = Array.isArray(history)
+    ? history.slice(-8).map((m) => ({
+        role: m.role === 'user' ? 'user' : 'assistant',
+        content: String(m.text || m.content || '').slice(0, 2000),
+      }))
+    : [];
+
+  const reply = await callChatCompletions({
+    baseUrl: settings.ai_base_url,
+    apiKey: settings.ai_api_key,
+    model: settings.ai_model,
+    messages: [
+      {
+        role: 'system',
+        content: `你是 MossDesk 本地工作台内置的个人 AI 助理。以下是用户电脑本地工作台的实时上下文数据，请结合这些真实数据给出精准、简洁、务实的中文回答：\n\n${workspaceContext}`,
+      },
+      ...sanitizedHistory,
+      { role: 'user', content: String(userMessage || '').trim() },
+    ],
+    temperature: 0.5,
+    maxTokens: 1200,
+  });
+
+  return { reply, model: settings.ai_model || 'AI' };
+}

@@ -1,0 +1,250 @@
+import { app, BrowserWindow, ipcMain, dialog, shell, Menu, screen } from 'electron';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const PROJECT_ROOT = path.resolve(__dirname, '..');
+
+let mainWindow = null;
+let serverHandle = null;
+let childBackend = null;
+let activeDataDir = process.env.MOSSDESK_DATA_DIR || path.join(PROJECT_ROOT, 'data');
+
+// Prevent duplicate desktop instances (bypass lock during isolated smoke tests)
+if (process.env.MOSSDESK_SMOKE_FILE) {
+  app.setPath('userData', path.join(path.dirname(process.env.MOSSDESK_SMOKE_FILE), 'electron-userdata'));
+} else {
+  const gotLock = app.requestSingleInstanceLock();
+  if (!gotLock) {
+    app.quit();
+  }
+}
+
+async function bootBackend() {
+  // Prefer running backend in-process if Electron's Node supports node:sqlite
+  try {
+    const mod = await import('../server/index.js');
+    const handle = await mod.startServer(Number(process.env.MOSSDESK_PORT || 3847));
+    serverHandle = handle;
+    activeDataDir = handle.dataDir;
+    return `http://127.0.0.1:${handle.port}`;
+  } catch (err) {
+    console.warn('In-process server fallback to Node child process:', err.message);
+  }
+
+  // Fallback: spawn system Node silently (windowsHide: true -> zero black console box)
+  const port = Number(process.env.MOSSDESK_PORT || 3847);
+  childBackend = spawn('node', [path.join(PROJECT_ROOT, 'server', 'index.js')], {
+    cwd: PROJECT_ROOT,
+    env: { ...process.env, MOSSDESK_PORT: String(port) },
+    windowsHide: true,
+    stdio: 'ignore',
+  });
+
+  const url = `http://127.0.0.1:${port}`;
+  for (let i = 0; i < 40; i++) {
+    try {
+      const r = await fetch(`${url}/api/bootstrap`);
+      if (r.ok) return url;
+    } catch {
+      // wait
+    }
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  return url;
+}
+
+function createWindow(appUrl) {
+  Menu.setApplicationMenu(null);
+
+  const workArea = screen.getPrimaryDisplay().workAreaSize;
+  const winWidth = Math.min(1420, Math.max(1180, workArea.width - 40));
+  const winHeight = Math.min(860, Math.max(740, workArea.height - 24));
+
+  mainWindow = new BrowserWindow({
+    title: 'MossDesk · 个人 AI 工作台',
+    width: winWidth,
+    height: winHeight,
+    minWidth: 960,
+    minHeight: 680,
+    frame: false,
+    backgroundColor: '#f6f7f2',
+    show: false,
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      spellcheck: false,
+    },
+  });
+
+  mainWindow.once('ready-to-show', () => {
+    if (!process.env.MOSSDESK_SMOKE_FILE) {
+      mainWindow?.show();
+    }
+  });
+
+  if (process.env.MOSSDESK_SMOKE_FILE) {
+    mainWindow.webContents.once('did-finish-load', async () => {
+      try {
+        await new Promise((r) => setTimeout(r, 2500));
+        const info = await mainWindow.webContents.executeJavaScript(`(() => {
+          const mainEl = document.getElementById('mossMainCanvas');
+          const beforeModal = {
+            title: document.title,
+            winSize: [window.innerWidth, window.innerHeight],
+            clientH: mainEl ? mainEl.clientHeight : 0,
+            scrollH: mainEl ? mainEl.scrollHeight : 0,
+            zeroScroll: mainEl ? (mainEl.scrollHeight <= mainEl.clientHeight + 2) : false,
+            isDesktop: Boolean(window.mossDesktop && window.mossDesktop.isDesktop),
+            hasBrand: document.body.innerText.includes('MossDesk'),
+            hasDailyNews: document.body.innerText.includes('每日要闻') && document.body.innerText.includes('中国新闻') && document.body.innerText.includes('国际新闻') && document.body.innerText.includes('AI圈新闻'),
+            hasOldFocus: document.body.innerText.includes('今日焦点'),
+          };
+          const expandBtn = Array.from(document.querySelectorAll('button')).find((b) => b.innerText.includes('展开全部'));
+          if (expandBtn) expandBtn.click();
+          return { ...beforeModal, clickedExpand: Boolean(expandBtn) };
+        })()`);
+        await new Promise((r) => setTimeout(r, 250));
+        const modalOpened = await mainWindow.webContents.executeJavaScript(`document.body.innerText.includes('每日要闻 · 完整推送')`);
+        await mainWindow.webContents.executeJavaScript(`(() => {
+          const closeBtns = Array.from(document.querySelectorAll('button'));
+          window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+          const shelfBtn = closeBtns.find((b) => b.innerText.includes('我的书库'));
+          if (shelfBtn) shelfBtn.click();
+        })()`);
+        await new Promise((r) => setTimeout(r, 300));
+        const bookshelfRendered = await mainWindow.webContents.executeJavaScript(`document.body.innerText.includes('全部藏书') && document.body.innerText.includes('放入新书')`);
+        let readerKatex = null;
+        const openedReader = await mainWindow.webContents.executeJavaScript(`(() => {
+          const btn = Array.from(document.querySelectorAll('button')).find((b) => b.innerText.trim() === '开始阅读');
+          if (btn) { btn.click(); return true; }
+          return false;
+        })()`);
+        if (openedReader) {
+          await new Promise((r) => setTimeout(r, 600));
+          // Click "加书签" and "笔记/书签" to test real bookmark creation & drawer inside Electron
+          await mainWindow.webContents.executeJavaScript(`(() => {
+            const bmBtn = Array.from(document.querySelectorAll('button')).find((b) => b.innerText.includes('加书签'));
+            if (bmBtn) bmBtn.click();
+          })()`);
+          await new Promise((r) => setTimeout(r, 350));
+          await mainWindow.webContents.executeJavaScript(`(() => {
+            const drawerBtn = Array.from(document.querySelectorAll('button')).find((b) => b.innerText.includes('笔记/书签'));
+            if (drawerBtn) drawerBtn.click();
+          })()`);
+          await new Promise((r) => setTimeout(r, 250));
+          readerKatex = await mainWindow.webContents.executeJavaScript(`({
+            inlineCount: document.querySelectorAll('.md-reader-prose .katex').length,
+            displayCount: document.querySelectorAll('.md-reader-prose .katex-display').length,
+            hasToc: document.body.innerText.includes('目录大纲'),
+            hasAa: document.body.innerText.includes('Aa'),
+            hasNotesDrawer: document.body.innerText.includes('划线与笔记') && document.body.innerText.includes('书签 (1)'),
+            hasPageTurn: document.body.innerText.includes('上一页') && document.body.innerText.includes('下一页'),
+          })`);
+        }
+        fs.writeFileSync(process.env.MOSSDESK_SMOKE_FILE, JSON.stringify({ ok: true, appUrl, info: { ...info, modalOpened, bookshelfRendered, readerKatex } }), 'utf8');
+      } catch (err) {
+        fs.writeFileSync(process.env.MOSSDESK_SMOKE_FILE, JSON.stringify({ ok: false, error: err.message }), 'utf8');
+      } finally {
+        app.quit();
+      }
+    });
+  }
+
+  mainWindow.on('maximize', () => {
+    mainWindow?.webContents.send('window:maximized-changed', true);
+  });
+  mainWindow.on('unmaximize', () => {
+    mainWindow?.webContents.send('window:maximized-changed', false);
+  });
+
+  // Open external links in system browser, keep app navigation inside desktop window
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//i.test(url) && !url.startsWith(appUrl)) {
+      shell.openExternal(url);
+      return { action: 'deny' };
+    }
+    return { action: 'allow' };
+  });
+
+  mainWindow.loadURL(appUrl);
+}
+
+// --- Native Desktop IPC ---
+ipcMain.handle('window:minimize', () => {
+  mainWindow?.minimize();
+});
+
+ipcMain.handle('window:toggle-maximize', () => {
+  if (!mainWindow) return false;
+  if (mainWindow.isMaximized()) {
+    mainWindow.unmaximize();
+    return false;
+  }
+  mainWindow.maximize();
+  return true;
+});
+
+ipcMain.handle('window:is-maximized', () => Boolean(mainWindow?.isMaximized()));
+
+ipcMain.handle('window:close', () => {
+  mainWindow?.close();
+});
+
+ipcMain.handle('dialog:pick-folder', async () => {
+  if (!mainWindow) return null;
+  const res = await dialog.showOpenDialog(mainWindow, {
+    title: '选择网盘/备份同步目录（如 OneDrive、坚果云文件夹）',
+    properties: ['openDirectory', 'createDirectory'],
+  });
+  if (res.canceled || !res.filePaths.length) return null;
+  return res.filePaths[0];
+});
+
+ipcMain.handle('shell:open-path', async (_event, targetPath) => {
+  const dir = targetPath && fs.existsSync(targetPath) ? targetPath : activeDataDir;
+  await shell.openPath(dir);
+  return true;
+});
+
+ipcMain.handle('shell:reveal-file', async (_event, relPath) => {
+  const full = path.resolve(activeDataDir, relPath || '');
+  if (fs.existsSync(full)) {
+    shell.showItemInFolder(full);
+    return true;
+  }
+  await shell.openPath(activeDataDir);
+  return false;
+});
+
+app.on('second-instance', () => {
+  if (mainWindow) {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.focus();
+  }
+});
+
+app.whenReady().then(async () => {
+  const appUrl = await bootBackend();
+  createWindow(appUrl);
+});
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') {
+    app.quit();
+  }
+});
+
+app.on('will-quit', async () => {
+  if (serverHandle) {
+    try { await serverHandle.close(); } catch { /* ignore */ }
+  }
+  if (childBackend) {
+    try { childBackend.kill(); } catch { /* ignore */ }
+  }
+});

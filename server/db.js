@@ -1,0 +1,341 @@
+import { DatabaseSync } from 'node:sqlite';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { ensureDataDirs, syncNoteToDisk } from './storage.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+export const PROJECT_ROOT = path.resolve(__dirname, '..');
+
+export function getDataDir() {
+  return process.env.MOSSDESK_DATA_DIR
+    ? path.resolve(process.env.MOSSDESK_DATA_DIR)
+    : path.join(PROJECT_ROOT, 'data');
+}
+
+export function getTodayStr(offsetDays = 0) {
+  const d = new Date();
+  d.setDate(d.getDate() + offsetDays);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+export function getWeekBounds(refDateStr = getTodayStr()) {
+  const [y, m, d] = refDateStr.split('-').map(Number);
+  const date = new Date(y, m - 1, d);
+  const jsDay = date.getDay(); // 0=Sun..6=Sat
+  const diffToMon = jsDay === 0 ? -6 : 1 - jsDay;
+  const mon = new Date(date);
+  mon.setDate(date.getDate() + diffToMon);
+  const sun = new Date(mon);
+  sun.setDate(mon.getDate() + 6);
+
+  const fmt = (dt) =>
+    `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+
+  return { start: fmt(mon), end: fmt(sun) };
+}
+
+export function initDatabase() {
+  const dataDir = getDataDir();
+  ensureDataDirs(dataDir);
+
+  const dbPath = path.join(dataDir, 'mossdesk.db');
+  const db = new DatabaseSync(dbPath);
+
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+    PRAGMA foreign_keys = ON;
+
+    CREATE TABLE IF NOT EXISTS files (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      original_name TEXT NOT NULL,
+      stored_name TEXT NOT NULL,
+      rel_path TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT 'document',
+      module TEXT NOT NULL DEFAULT '科研',
+      mime_type TEXT NOT NULL DEFAULT 'application/octet-stream',
+      size_bytes INTEGER NOT NULL DEFAULT 0,
+      extracted_text TEXT DEFAULT '',
+      ai_summary TEXT DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS tasks (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      title TEXT NOT NULL,
+      module TEXT NOT NULL DEFAULT 'temp',
+      priority TEXT NOT NULL DEFAULT 'P1',
+      due_date TEXT NOT NULL,
+      done INTEGER NOT NULL DEFAULT 0,
+      done_at TEXT,
+      file_id INTEGER REFERENCES files(id) ON DELETE SET NULL,
+      notes TEXT DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS goals (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      module TEXT UNIQUE NOT NULL,
+      module_name TEXT NOT NULL,
+      icon TEXT NOT NULL,
+      week_goal TEXT NOT NULL,
+      week_pct INTEGER NOT NULL DEFAULT 0,
+      stage_goal TEXT NOT NULL,
+      stage_pct INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS reading (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      title TEXT NOT NULL,
+      author TEXT DEFAULT '',
+      progress INTEGER NOT NULL DEFAULT 0,
+      minutes INTEGER NOT NULL DEFAULT 0,
+      excerpts INTEGER NOT NULL DEFAULT 0,
+      file_id INTEGER REFERENCES files(id) ON DELETE SET NULL,
+      notes TEXT DEFAULT '',
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS notes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      folder TEXT NOT NULL DEFAULT '科研笔记',
+      title TEXT NOT NULL,
+      content TEXT NOT NULL DEFAULT '',
+      rel_path TEXT NOT NULL DEFAULT '',
+      updated_at TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS ai_reviews (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      week_label TEXT NOT NULL,
+      model TEXT NOT NULL,
+      highlight TEXT NOT NULL,
+      issue TEXT NOT NULL,
+      advice TEXT NOT NULL,
+      is_ai INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS settings (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS daily_news (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      news_date TEXT NOT NULL,
+      category TEXT NOT NULL,
+      title TEXT NOT NULL,
+      summary TEXT DEFAULT '',
+      source TEXT NOT NULL,
+      url TEXT NOT NULL,
+      published_at TEXT DEFAULT '',
+      ai_curated INTEGER NOT NULL DEFAULT 0,
+      rank_order INTEGER NOT NULL DEFAULT 0,
+      fetched_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_daily_news_date_cat ON daily_news(news_date, category);
+
+    CREATE TABLE IF NOT EXISTS book_bookmarks (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      book_id INTEGER NOT NULL REFERENCES reading(id) ON DELETE CASCADE,
+      label TEXT NOT NULL,
+      heading_title TEXT DEFAULT '',
+      excerpt TEXT DEFAULT '',
+      scroll_ratio REAL NOT NULL DEFAULT 0,
+      progress INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS book_notes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      book_id INTEGER NOT NULL REFERENCES reading(id) ON DELETE CASCADE,
+      quote TEXT DEFAULT '',
+      note TEXT NOT NULL DEFAULT '',
+      color TEXT NOT NULL DEFAULT 'green',
+      heading_title TEXT DEFAULT '',
+      scroll_ratio REAL NOT NULL DEFAULT 0,
+      progress INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_book_bookmarks_book ON book_bookmarks(book_id);
+    CREATE INDEX IF NOT EXISTS idx_book_notes_book ON book_notes(book_id);
+  `);
+
+  migrateBookshelfColumns(db);
+  seedFreshDatabase(db, dataDir);
+  return { db, dbPath, dataDir };
+}
+
+function migrateBookshelfColumns(db) {
+  const cols = new Set(db.prepare('PRAGMA table_info(reading)').all().map((c) => c.name));
+  const additions = [
+    ['category', "TEXT NOT NULL DEFAULT '专业技术'"],
+    ['status', "TEXT NOT NULL DEFAULT 'reading'"],
+    ['cover_color', "TEXT NOT NULL DEFAULT 'matcha'"],
+    ['rating', 'INTEGER NOT NULL DEFAULT 0'],
+    ['is_current', 'INTEGER NOT NULL DEFAULT 0'],
+    ['created_at', "TEXT DEFAULT ''"],
+    ['last_scroll_top', 'INTEGER NOT NULL DEFAULT 0'],
+    ['last_scroll_ratio', 'REAL NOT NULL DEFAULT 0'],
+    ['last_heading_id', "TEXT DEFAULT ''"],
+    ['last_read_at', "TEXT DEFAULT ''"],
+  ];
+  for (const [name, ddl] of additions) {
+    if (!cols.has(name)) {
+      db.exec(`ALTER TABLE reading ADD COLUMN ${name} ${ddl}`);
+    }
+  }
+  // Ensure at least one book is marked current if books exist
+  const hasCurrent = db.prepare('SELECT COUNT(*) AS cnt FROM reading WHERE is_current = 1').get().cnt;
+  if (hasCurrent === 0) {
+    const first = db.prepare('SELECT id FROM reading ORDER BY id ASC LIMIT 1').get();
+    if (first) {
+      db.prepare('UPDATE reading SET is_current = 1 WHERE id = ?').run(first.id);
+    }
+  }
+}
+
+function seedFreshDatabase(db, dataDir) {
+  const goalCount = db.prepare('SELECT COUNT(*) AS cnt FROM goals').get().cnt;
+  if (goalCount > 0) return;
+
+  const nowIso = new Date().toISOString();
+  const today = getTodayStr(0);
+  const yesterday = getTodayStr(-1);
+
+  const insertGoal = db.prepare(`
+    INSERT INTO goals (module, module_name, icon, week_goal, week_pct, stage_goal, stage_pct, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  const starterGoals = [
+    ['research', '科研', '🔬', '梳理本周研究问题与核心文献笔记', 50, '明确研究方法与实验基线设计', 60],
+    ['reading', '阅读', '📖', '完成 3 次深度阅读并沉淀 3 条书摘', 40, '读完当前核心专业书籍', 30],
+    ['fitness', '健身', '🏃', '本周完成 3 次有氧跑或核心训练', 30, '养成稳定的每周三次运动习惯', 50],
+    ['finance', '理财', '💰', '记录日常收支并复核月度预算', 70, '建立清晰稳定的个人收支与储备体系', 50],
+  ];
+  for (const g of starterGoals) {
+    insertGoal.run(...g, nowIso);
+  }
+
+  const insertBook = db.prepare(`
+    INSERT INTO reading (title, author, progress, minutes, excerpts, notes, category, status, cover_color, rating, is_current, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  const starterBooks = [
+    ['深度学习的数学', '涌井良幸', 35, 90, 4, '已整理第 1-2 章微积分与梯度直观理解。', '专业技术', 'reading', 'matcha', 5, 1],
+    ['三体 · 黑暗森林', '刘慈欣', 62, 240, 9, '面壁计划与宇宙社会学两条公理非常震撼。', '小说文学', 'reading', 'indigo', 5, 0],
+    ['置身事内', '兰小欢', 100, 380, 14, '理解中国地方政府与经济发展的极佳入门书。', '社科人文', 'finished', 'amber', 5, 0],
+    ['活着', '余华', 0, 0, 0, '准备周末一口气读完的经典中篇。', '小说文学', 'want', 'terracotta', 0, 0],
+  ];
+  for (const b of starterBooks) {
+    insertBook.run(...b, nowIso, nowIso);
+  }
+
+  const insertTask = db.prepare(`
+    INSERT INTO tasks (title, module, priority, due_date, done, done_at, notes, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  const starterTasks = [
+    ['梳理本周核心研究问题并列出参考文献清单', 'research', 'P0', today, 0, null, '可把 PDF 上传至资料库后让 AI 协助提炼要点'],
+    ['整理昨日实验参数与结果记录', 'research', 'P1', yesterday, 1, nowIso, ''],
+    ['阅读《深度学习的数学》30 分钟并记录 1 条摘录', 'reading', 'P1', today, 1, nowIso, ''],
+    ['傍晚 30 分钟慢跑或室内核心拉伸', 'fitness', 'P1', today, 0, null, ''],
+    ['核对本周开支并更新月度预算表', 'finance', 'P2', today, 1, nowIso, ''],
+    ['在右上角设置中配置自己的 AI API Key（可选）', 'temp', 'P2', today, 0, null, ''],
+  ];
+  for (const t of starterTasks) {
+    insertTask.run(...t, nowIso);
+  }
+
+  const starterNotes = [
+    {
+      folder: '数学',
+      title: '梯度下降与链式法则速查',
+      content: '## 核心直觉\n\n- 损失函数 $L(\\theta)$ 沿负梯度方向更新参数：$\\theta \\leftarrow \\theta - \\eta \\nabla L(\\theta)$。\n- 多层网络反向传播本质是复合函数链式求导。\n\n## 待补推导\n\n1. Adam 优化器的一阶/二阶矩偏差修正\n2. 余弦退火学习率调度对比',
+    },
+    {
+      folder: '科研笔记',
+      title: '周度研究问题与实验模板',
+      content: '## 本周研究问题\n\n- 当前基线模型在长上下文场景下的瓶颈是什么？\n\n## 实验 Checklist\n\n- [ ] 固定随机种子并记录数据划分\n- [ ] 对比消融组验证集指标\n- [ ] 将论文 PDF 拖入「04 文件资料库」留档',
+    },
+  ];
+  const insertNote = db.prepare(`
+    INSERT INTO notes (folder, title, content, rel_path, updated_at, created_at)
+    VALUES (?, ?, ?, ?, ?, ?)
+  `);
+  for (const n of starterNotes) {
+    const relPath = syncNoteToDisk(dataDir, n.folder, n.title, n.content);
+    insertNote.run(n.folder, n.title, n.content, relPath, nowIso, nowIso);
+  }
+
+  const defaults = {
+    theme: 'matcha',
+    quote: '坚冰还盖着北海的时候，我看见了怒放的梅花',
+    ai_base_url: 'https://api.deepseek.com/v1',
+    ai_api_key: '',
+    ai_model: 'deepseek-chat',
+    backup_dir: '',
+    last_backup_at: '',
+    first_used_date: today,
+  };
+  const upsertSetting = db.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)');
+  for (const [k, v] of Object.entries(defaults)) {
+    upsertSetting.run(k, String(v));
+  }
+}
+
+export function getSettingsMap(db) {
+  const rows = db.prepare('SELECT key, value FROM settings').all();
+  const map = {};
+  for (const r of rows) map[r.key] = r.value;
+  return map;
+}
+
+export function setSettingsMap(db, patch) {
+  const stmt = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
+  for (const [k, v] of Object.entries(patch)) {
+    if (v === undefined) continue;
+    stmt.run(k, String(v));
+  }
+}
+
+export function getMonthHeatmap(db, year, month) {
+  const prefix = `${year}-${String(month).padStart(2, '0')}-`;
+  const rows = db.prepare(`
+    SELECT due_date,
+           COUNT(*) AS total,
+           SUM(CASE WHEN done = 1 THEN 1 ELSE 0 END) AS done
+    FROM tasks
+    WHERE due_date LIKE ?
+    GROUP BY due_date
+  `).all(`${prefix}%`);
+
+  const result = {};
+  for (const r of rows) {
+    const day = Number(r.due_date.slice(8, 10));
+    if (!Number.isNaN(day)) {
+      result[day] = { total: Number(r.total), done: Number(r.done) };
+    }
+  }
+  return result;
+}
+
+export function getRecordedDays(db) {
+  const dates = new Set();
+  const taskDates = db.prepare('SELECT DISTINCT due_date AS d FROM tasks').all();
+  for (const r of taskDates) if (r.d) dates.add(r.d);
+  const noteDates = db.prepare('SELECT DISTINCT substr(created_at, 1, 10) AS d FROM notes').all();
+  for (const r of noteDates) if (r.d) dates.add(r.d);
+  const fileDates = db.prepare('SELECT DISTINCT substr(created_at, 1, 10) AS d FROM files').all();
+  for (const r of fileDates) if (r.d) dates.add(r.d);
+  return Math.max(1, dates.size);
+}
