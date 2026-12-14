@@ -17,4 +17,14 @@ contextBridge.exposeInMainWorld('mossDesktop', {
   openPath: (targetPath) => ipcRenderer.invoke('shell:open-path', targetPath),
   revealInFolder: (relPath) => ipcRenderer.invoke('shell:reveal-file', relPath),
   captureRect: (rect) => ipcRenderer.invoke('desktop:capture-rect', rect),
+  setTaskbarProgress: (pct) => ipcRenderer.invoke('focus:taskbar-progress', pct),
+  notifyDesktop: (title, body) => ipcRenderer.invoke('focus:notify', { title, body }),
+  openMiniFocus: (state) => ipcRenderer.invoke('focus:mini-open', state),
+  updateMiniFocus: (state) => ipcRenderer.invoke('focus:mini-update', state),
+  closeMiniFocus: () => ipcRenderer.invoke('focus:mini-close'),
+  onMiniFocusAction: (callback) => {
+    const handler = (_event, action) => callback(action);
+    ipcRenderer.on('focus:mini-action', handler);
+    return () => ipcRenderer.removeListener('focus:mini-action', handler);
+  },
 });

@@ -113,6 +113,27 @@ export const api = {
   scanEnglishVocab: (words) => request('/api/english/vocab/scan', { method: 'POST', body: JSON.stringify({ words }) }),
   exportEnglishEssayToKb: (id) => request(`/api/english/essays/${id}/export-kb`, { method: 'POST' }),
 
+  // Focus Studio (TomatoToDo) APIs
+  getFocusDashboard: (date = '', month = '') => {
+    const qs = new URLSearchParams();
+    if (date) qs.set('date', date);
+    if (month) qs.set('month', month);
+    const q = qs.toString();
+    return request(`/api/focus/dashboard${q ? `?${q}` : ''}`);
+  },
+  addFocusCollection: (payload) => request('/api/focus/collections', { method: 'POST', body: JSON.stringify(payload) }),
+  updateFocusCollection: (id, patch) => request(`/api/focus/collections/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+  deleteFocusCollection: (id) => request(`/api/focus/collections/${id}`, { method: 'DELETE' }),
+  addFocusTodo: (payload) => request('/api/focus/todos', { method: 'POST', body: JSON.stringify(payload) }),
+  updateFocusTodo: (id, patch) => request(`/api/focus/todos/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+  reorderFocusTodos: (orderedIds) => request('/api/focus/todos/reorder', { method: 'POST', body: JSON.stringify({ orderedIds }) }),
+  checkinFocusHabit: (id) => request(`/api/focus/todos/${id}/checkin`, { method: 'POST' }),
+  deleteFocusTodo: (id) => request(`/api/focus/todos/${id}`, { method: 'DELETE' }),
+  logFocusSession: (payload) => request('/api/focus/sessions', { method: 'POST', body: JSON.stringify(payload) }),
+  updateFocusSession: (id, patch) => request(`/api/focus/sessions/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+  deleteFocusSession: (id) => request(`/api/focus/sessions/${id}`, { method: 'DELETE' }),
+  runFocusAiCoach: () => request('/api/focus/ai-coach', { method: 'POST', body: '{}' }),
+
   uploadFile(file, { moduleName = '科研', category = 'auto', onProgress } = {}) {
     if (typeof onProgress === 'function' && typeof XMLHttpRequest !== 'undefined') {
       return new Promise((resolve, reject) => {

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, dialog, shell, Menu, screen } from 'electron';
+import { app, BrowserWindow, ipcMain, dialog, shell, Menu, screen, Notification } from 'electron';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -9,6 +9,7 @@ const __dirname = path.dirname(__filename);
 const PROJECT_ROOT = path.resolve(__dirname, '..');
 
 let mainWindow = null;
+let miniFocusWindow = null;
 let serverHandle = null;
 let childBackend = null;
 let activeDataDir = process.env.MOSSDESK_DATA_DIR || path.join(PROJECT_ROOT, 'data');
@@ -249,6 +250,97 @@ ipcMain.handle('desktop:capture-rect', async (_event, rect) => {
   };
   const img = await mainWindow.webContents.capturePage(safeRect);
   return img.toDataURL();
+});
+
+// Focus Studio (#12 Taskbar Progress + Native Notification, #7 Always-on-Top Mini Widget)
+ipcMain.handle('focus:taskbar-progress', (_event, pct) => {
+  if (!mainWindow || mainWindow.isDestroyed()) return false;
+  const val = typeof pct === 'number' ? pct : -1;
+  mainWindow.setProgressBar(val);
+  return true;
+});
+
+ipcMain.handle('focus:notify', (_event, { title, body }) => {
+  try {
+    if (Notification.isSupported()) {
+      new Notification({ title: title || 'MossDesk 番茄专注', body: body || '专注计时已完成！' }).show();
+    }
+  } catch { /* ignore */ }
+  return true;
+});
+
+ipcMain.handle('focus:mini-open', (_event, state = {}) => {
+  if (miniFocusWindow && !miniFocusWindow.isDestroyed()) {
+    miniFocusWindow.show();
+    miniFocusWindow.webContents.send('mini-state', state);
+    return true;
+  }
+  const { workArea } = screen.getPrimaryDisplay();
+  miniFocusWindow = new BrowserWindow({
+    width: 272,
+    height: 92,
+    x: workArea.x + workArea.width - 292,
+    y: workArea.y + workArea.height - 112,
+    frame: false,
+    transparent: false,
+    alwaysOnTop: true,
+    resizable: false,
+    skipTaskbar: true,
+    backgroundColor: '#131d17',
+    webPreferences: {
+      nodeIntegration: true,
+      contextIsolation: false,
+    },
+  });
+  const html = `<!doctype html><html><head><meta charset="utf-8"><style>
+    body{margin:0;background:#131d17;color:#edf5ee;font-family:"Segoe UI","PingFang SC",sans-serif;border:1px solid rgba(142,192,124,.35);border-radius:14px;overflow:hidden;user-select:none;-webkit-app-region:drag}
+    .wrap{display:flex;align-items:center;justify-content:space-between;padding:12px 14px;height:100%;box-sizing:border-box}
+    .title{font-size:11px;color:#9eb5a1;max-width:140px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .clock{font-size:28px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.1;margin-top:2px}
+    .btns{display:flex;gap:6px;-webkit-app-region:no-drag}
+    button{border:none;border-radius:8px;padding:6px 10px;font-size:12px;font-weight:600;cursor:pointer}
+    .toggle{background:#5e8b49;color:#fff}.close{background:rgba(255,255,255,.1);color:#ccc}
+  </style></head><body><div class="wrap">
+    <div><div id="t" class="title">${String(state.title || '专注中').replace(/</g, '&lt;')}</div><div id="c" class="clock">${String(state.clock || '25:00')}</div></div>
+    <div class="btns"><button id="b" class="toggle">${state.running ? '暂停' : '继续'}</button><button id="x" class="close">×</button></div>
+  </div><script>
+    const { ipcRenderer } = require('electron');
+    ipcRenderer.on('mini-state', (_e, s) => {
+      if (s.title !== undefined) document.getElementById('t').textContent = s.title;
+      if (s.clock !== undefined) document.getElementById('c').textContent = s.clock;
+      if (s.running !== undefined) document.getElementById('b').textContent = s.running ? '暂停' : '继续';
+    });
+    document.getElementById('b').onclick = () => ipcRenderer.send('mini-cmd', 'toggle');
+    document.getElementById('x').onclick = () => ipcRenderer.send('mini-cmd', 'close');
+  </script></body></html>`;
+  miniFocusWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+  miniFocusWindow.on('closed', () => { miniFocusWindow = null; });
+  return true;
+});
+
+ipcMain.handle('focus:mini-update', (_event, state) => {
+  if (miniFocusWindow && !miniFocusWindow.isDestroyed()) {
+    miniFocusWindow.webContents.send('mini-state', state);
+  }
+  return true;
+});
+
+ipcMain.handle('focus:mini-close', () => {
+  if (miniFocusWindow && !miniFocusWindow.isDestroyed()) {
+    miniFocusWindow.close();
+  }
+  miniFocusWindow = null;
+  return true;
+});
+
+ipcMain.on('mini-cmd', (_event, action) => {
+  if (action === 'close' && miniFocusWindow && !miniFocusWindow.isDestroyed()) {
+    miniFocusWindow.close();
+    miniFocusWindow = null;
+  }
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('focus:mini-action', action);
+  }
 });
 
 // Keep embedded course <webview> navigation & popups inside the app instead of jumping to system browser

@@ -20,6 +20,7 @@ import {
   Plus,
   Trash2,
   Clock,
+  Timer,
 } from 'lucide-react';
 import { formatBytes, getIsoWeekNumber } from '../constants.js';
 
@@ -50,34 +51,50 @@ export default function Sidebar({
   today,
   mobileOpen,
   onCloseMobile,
+  onLogSidebarFocus,
 }) {
   const [now, setNow] = useState(() => new Date());
   const [calYear, setCalYear] = useState(() => Number(today.slice(0, 4)));
   const [calMonth, setCalMonth] = useState(() => Number(today.slice(5, 7)));
 
-  // Compact Pomodoro Focus Timer
-  const [pomoMode, setPomoMode] = useState('focus'); // 'focus' | 'break'
+  // Compact Pomodoro Focus Timer (Countdown + Countup)
+  const [pomoMode, setPomoMode] = useState('focus'); // 'focus' | 'break' | 'countup'
   const [pomoSec, setPomoSec] = useState(25 * 60);
+  const [pomoElapsed, setPomoElapsed] = useState(0);
   const [pomoRunning, setPomoRunning] = useState(false);
 
   useEffect(() => {
     if (!pomoRunning) return undefined;
     const iv = setInterval(() => {
-      setPomoSec((s) => {
-        if (s <= 1) {
-          setPomoRunning(false);
-          try {
-            const ctx = new (window.AudioContext || window.webkitAudioContext)();
-            const osc = ctx.createOscillator();
-            osc.frequency.value = 528;
-            osc.connect(ctx.destination);
-            osc.start();
-            setTimeout(() => { osc.stop(); ctx.close?.(); }, 350);
-          } catch { /* ignore */ }
-          return pomoMode === 'focus' ? 5 * 60 : 25 * 60;
-        }
-        return s - 1;
-      });
+      setPomoElapsed((e) => e + 1);
+      if (pomoMode === 'countup') {
+        setPomoSec((s) => s + 1);
+      } else {
+        setPomoSec((s) => {
+          if (s <= 1) {
+            setPomoRunning(false);
+            if (pomoMode === 'focus') {
+              onLogSidebarFocus?.({
+                title: '侧边栏快速专注',
+                tag: '专注',
+                mode: 'pomodoro',
+                duration_min: 25,
+                status: 'done',
+              });
+            }
+            try {
+              const ctx = new (window.AudioContext || window.webkitAudioContext)();
+              const osc = ctx.createOscillator();
+              osc.frequency.value = 528;
+              osc.connect(ctx.destination);
+              osc.start();
+              setTimeout(() => { osc.stop(); ctx.close?.(); }, 350);
+            } catch { /* ignore */ }
+            return pomoMode === 'focus' ? 5 * 60 : 25 * 60;
+          }
+          return s - 1;
+        });
+      }
     }, 1000);
     return () => clearInterval(iv);
   }, [pomoRunning, pomoMode]);
@@ -85,10 +102,13 @@ export default function Sidebar({
   const switchPomo = (nextMode) => {
     setPomoRunning(false);
     setPomoMode(nextMode);
-    setPomoSec(nextMode === 'focus' ? 25 * 60 : 5 * 60);
+    setPomoElapsed(0);
+    setPomoSec(nextMode === 'focus' ? 25 * 60 : nextMode === 'break' ? 5 * 60 : 0);
   };
   const pomoMM = String(Math.floor(pomoSec / 60)).padStart(2, '0');
   const pomoSS = String(pomoSec % 60).padStart(2, '0');
+  const elMM = String(Math.floor(pomoElapsed / 60)).padStart(2, '0');
+  const elSS = String(pomoElapsed % 60).padStart(2, '0');
 
   // Custom Deadlines Countdown
   const [dlOpen, setDlOpen] = useState(false);
@@ -153,6 +173,7 @@ export default function Sidebar({
   const navRailItems = [
     { id: 'overview', icon: LayoutGrid, title: '工作台总览（含每日要闻）', action: () => onSelectTab('overview') },
     { id: 'tasks', icon: CheckSquare, title: '任务清单', action: () => onSelectTab('tasks') },
+    { id: 'focus', icon: Timer, title: '专注（番茄ToDo 自习室）', action: () => onSelectTab('focus') },
     { id: 'bookshelf', icon: Library, title: '我的书库（书架）', action: () => onSelectTab('bookshelf') },
     { id: 'courses', icon: PlayCircle, title: '在线课程（本地视频 / B站 / 网课）', action: () => onSelectTab('courses') },
     { id: 'english', icon: Languages, title: '英语学习（雅思 / 四六级）', action: () => onSelectTab('english') },
@@ -329,7 +350,7 @@ export default function Sidebar({
             <div className="flex items-center justify-between text-xs">
               <span className="font-semibold flex items-center gap-1">
                 <span>🍅</span>
-                <span>{pomoMode === 'focus' ? '专注计时' : '短休恢复'}</span>
+                <span>{pomoMode === 'focus' ? '倒计时' : pomoMode === 'break' ? '短休' : '正计时'}</span>
               </span>
               <div className="flex items-center gap-1 text-[11px]">
                 <button
@@ -348,12 +369,27 @@ export default function Sidebar({
                 >
                   5m
                 </button>
+                <button
+                  type="button"
+                  onClick={() => switchPomo('countup')}
+                  className="px-1.5 py-0.5 rounded cursor-pointer"
+                  style={pomoMode === 'countup' ? { backgroundColor: 'var(--desk-accent-soft)', color: 'var(--desk-accent-strong)', fontWeight: 600 } : { color: 'var(--desk-muted)' }}
+                >
+                  正计时
+                </button>
               </div>
             </div>
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xl font-bold font-mono tabular-nums tracking-tight" style={{ color: pomoRunning ? 'var(--desk-accent-strong)' : 'var(--desk-text)' }}>
-                {pomoMM}:{pomoSS}
-              </span>
+              <div className="min-w-0">
+                <div className="text-xl font-bold font-mono tabular-nums tracking-tight leading-none" style={{ color: pomoRunning ? 'var(--desk-accent-strong)' : 'var(--desk-text)' }}>
+                  {pomoMM}:{pomoSS}
+                </div>
+                {(pomoRunning || pomoElapsed > 0) && (
+                  <div className="text-[10px] font-mono tabular-nums mt-1" style={{ color: 'var(--desk-muted)' }}>
+                    {pomoMode === 'countup' ? '正计时进行中' : `正计时已过 ${elMM}:${elSS}`}
+                  </div>
+                )}
+              </div>
               <div className="flex items-center gap-1">
                 <button
                   type="button"
@@ -373,6 +409,27 @@ export default function Sidebar({
                 >
                   <RotateCcw className="w-3 h-3" />
                 </button>
+                {pomoMode !== 'break' && pomoElapsed >= 60 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const mins = Math.max(1, Math.round(pomoElapsed / 60));
+                      onLogSidebarFocus?.({
+                        title: pomoMode === 'countup' ? '侧边栏正计时专注' : '侧边栏快速专注',
+                        tag: '专注',
+                        mode: pomoMode,
+                        duration_min: mins,
+                        status: 'done',
+                      });
+                      switchPomo(pomoMode);
+                    }}
+                    className="px-2 py-1 rounded-xl text-[10px] font-semibold border cursor-pointer hover:opacity-80"
+                    style={{ borderColor: 'var(--desk-accent)', color: 'var(--desk-accent-strong)', backgroundColor: 'var(--desk-accent-soft)' }}
+                    title="结束并记入专注统计与热力图"
+                  >
+                    记账
+                  </button>
+                )}
               </div>
             </div>
           </div>

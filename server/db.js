@@ -329,6 +329,42 @@ export function initDatabase() {
       writing_done INTEGER NOT NULL DEFAULT 0
     );
 
+    CREATE TABLE IF NOT EXISTS focus_collections (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      icon TEXT NOT NULL DEFAULT '📁',
+      color TEXT NOT NULL DEFAULT '#5e8b49',
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS focus_todos (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      collection_id INTEGER NOT NULL DEFAULT 0,
+      title TEXT NOT NULL,
+      tag TEXT NOT NULL DEFAULT '学习',
+      duration_min INTEGER NOT NULL DEFAULT 25,
+      mode TEXT NOT NULL DEFAULT 'countdown',
+      target_count INTEGER NOT NULL DEFAULT 1,
+      completed_count INTEGER NOT NULL DEFAULT 0,
+      total_minutes INTEGER NOT NULL DEFAULT 0,
+      is_habit INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS focus_sessions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      todo_id INTEGER DEFAULT 0,
+      title TEXT NOT NULL,
+      tag TEXT NOT NULL DEFAULT '学习',
+      mode TEXT NOT NULL DEFAULT 'countdown',
+      started_at TEXT NOT NULL,
+      ended_at TEXT NOT NULL,
+      duration_min INTEGER NOT NULL DEFAULT 0,
+      note TEXT DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'done',
+      focus_date TEXT NOT NULL
+    );
+
     CREATE INDEX IF NOT EXISTS idx_course_episodes_course ON course_episodes(course_id);
     CREATE INDEX IF NOT EXISTS idx_course_notes_course ON course_notes(course_id);
     CREATE INDEX IF NOT EXISTS idx_course_subtitles_course ON course_subtitles(course_id, ep_index);
@@ -336,11 +372,23 @@ export function initDatabase() {
     CREATE INDEX IF NOT EXISTS idx_course_ai_messages_course ON course_ai_messages(course_id);
     CREATE INDEX IF NOT EXISTS idx_course_study_logs_date ON course_study_logs(study_date);
     CREATE INDEX IF NOT EXISTS idx_english_vocab_exam_review ON english_vocab(exam, next_review_date);
+    CREATE INDEX IF NOT EXISTS idx_focus_sessions_date ON focus_sessions(focus_date);
   `);
 
   migrateBookshelfColumns(db);
   seedFreshDatabase(db, dataDir);
   seedEnglishVocabIfEmpty(db);
+  if (db.prepare('SELECT COUNT(*) AS c FROM focus_todos').get().c === 0) {
+    const nowIso = new Date().toISOString();
+    const insFocus = db.prepare(`
+      INSERT INTO focus_todos (title, tag, duration_min, mode, target_count, completed_count, total_minutes, is_habit, created_at)
+      VALUES (?, ?, ?, ?, ?, 0, 0, ?, ?)
+    `);
+    insFocus.run('雅思 / 四六级核心背词与精听', '英语', 25, 'countdown', 2, 0, nowIso);
+    insFocus.run('论文精读与核心实验推进', '科研', 45, 'countdown', 2, 0, nowIso);
+    insFocus.run('深度阅读《深度学习的数学》', '阅读', 30, 'countdown', 1, 1, nowIso);
+    insFocus.run('自由正计时自习（无固定时长）', '自习', 0, 'countup', 1, 0, nowIso);
+  }
   return { db, dbPath, dataDir };
 }
 
@@ -510,6 +558,14 @@ function migrateBookshelfColumns(db) {
   const eeCols = new Set(db.prepare('PRAGMA table_info(english_essays)').all().map((c) => c.name));
   if (!eeCols.has('draft_no')) db.exec('ALTER TABLE english_essays ADD COLUMN draft_no INTEGER NOT NULL DEFAULT 1');
   if (!eeCols.has('parent_id')) db.exec('ALTER TABLE english_essays ADD COLUMN parent_id INTEGER NOT NULL DEFAULT 0');
+  const ftCols = new Set(db.prepare('PRAGMA table_info(focus_todos)').all().map((c) => c.name));
+  if (!ftCols.has('collection_id')) db.exec('ALTER TABLE focus_todos ADD COLUMN collection_id INTEGER NOT NULL DEFAULT 0');
+  if (!ftCols.has('is_pinned')) db.exec('ALTER TABLE focus_todos ADD COLUMN is_pinned INTEGER NOT NULL DEFAULT 0');
+  if (!ftCols.has('sort_order')) db.exec('ALTER TABLE focus_todos ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0');
+  if (!ftCols.has('streak')) db.exec('ALTER TABLE focus_todos ADD COLUMN streak INTEGER NOT NULL DEFAULT 0');
+  if (!ftCols.has('last_checkin_date')) db.exec("ALTER TABLE focus_todos ADD COLUMN last_checkin_date TEXT DEFAULT ''");
+  const fsCols = new Set(db.prepare('PRAGMA table_info(focus_sessions)').all().map((c) => c.name));
+  if (!fsCols.has('interrupt_reason')) db.exec("ALTER TABLE focus_sessions ADD COLUMN interrupt_reason TEXT DEFAULT ''");
 
   // Ensure at least one book is marked current if books exist
   const hasCurrent = db.prepare('SELECT COUNT(*) AS cnt FROM reading WHERE is_current = 1').get().cnt;
@@ -684,6 +740,26 @@ export function getMonthHeatmap(db, year, month) {
       }
     }
   }
+  // Merge Focus Studio sessions into monthly heatmap
+  const focusRows = db.prepare(`
+    SELECT focus_date, COUNT(*) AS cnt, SUM(duration_min) AS mins
+    FROM focus_sessions
+    WHERE focus_date LIKE ? AND duration_min > 0
+    GROUP BY focus_date
+  `).all(`${prefix}%`);
+  for (const fr of focusRows) {
+    const day = Number(fr.focus_date.slice(8, 10));
+    const units = Math.max(1, Math.min(4, Number(fr.cnt) || 1));
+    if (!Number.isNaN(day)) {
+      if (!result[day]) {
+        result[day] = { total: units, done: units, courseMinutes: 0, focusMinutes: Number(fr.mins) || 0 };
+      } else {
+        result[day].total += units;
+        result[day].done += units;
+        result[day].focusMinutes = (result[day].focusMinutes || 0) + (Number(fr.mins) || 0);
+      }
+    }
+  }
   return result;
 }
 
@@ -699,5 +775,7 @@ export function getRecordedDays(db) {
   for (const r of studyDates) if (r.d) dates.add(r.d);
   const engDates = db.prepare('SELECT DISTINCT study_date AS d FROM english_study_logs WHERE words_reviewed > 0 OR listening_done > 0 OR writing_done > 0 OR reading_done > 0').all();
   for (const r of engDates) if (r.d) dates.add(r.d);
+  const focusDates = db.prepare('SELECT DISTINCT focus_date AS d FROM focus_sessions WHERE duration_min > 0').all();
+  for (const r of focusDates) if (r.d) dates.add(r.d);
   return Math.max(1, dates.size);
 }

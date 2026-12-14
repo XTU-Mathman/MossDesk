@@ -16,6 +16,7 @@ import FileVaultView from './components/FileVaultView.jsx';
 import BookshelfView from './components/BookshelfView.jsx';
 import CoursesView from './components/CoursesView.jsx';
 import EnglishView from './components/EnglishView.jsx';
+import FocusStudioView from './components/FocusStudioView.jsx';
 import BookReaderModal from './components/BookReaderModal.jsx';
 import KnowledgeView from './components/KnowledgeView.jsx';
 import GoalsView from './components/GoalsView.jsx';
@@ -449,6 +450,7 @@ export default function App() {
   const breadcrumbMap = {
     overview: '00 Home / 工作台',
     tasks: '01 Tasks / 任务清单',
+    focus: '02 Focus / 番茄专注自习室',
     bookshelf: '我的书库 / 私人书架',
     files: '04 文件资料库 / 上传与预览',
     knowledge: '03 我的知识库 / Markdown 笔记',
@@ -513,6 +515,15 @@ export default function App() {
           today={today}
           mobileOpen={mobileSidebarOpen}
           onCloseMobile={() => setMobileSidebarOpen(false)}
+          onLogSidebarFocus={async (payload) => {
+            try {
+              await api.logFocusSession(payload);
+              await refreshAll(data?.heatmap?.year, data?.heatmap?.month);
+              showToast?.(`🍅 已记入专注 ${payload.duration_min} 分钟并点亮热力图`);
+            } catch (err) {
+              showToast?.(err.message || '记录失败', true);
+            }
+          }}
         />
 
         <main
@@ -593,6 +604,14 @@ export default function App() {
               onRefreshAll={() => refreshAll(data?.heatmap?.year, data?.heatmap?.month)}
               onNotify={showToast}
               onOpenAiSettings={() => { setSettingsTab('ai'); setSettingsOpen(true); }}
+            />
+          ) : activeTab === 'focus' ? (
+            <FocusStudioView
+              todayTasks={todayTasks}
+              quote={data.settings?.quote}
+              settings={data.settings}
+              onRefreshAll={() => refreshAll(data?.heatmap?.year, data?.heatmap?.month)}
+              onNotify={showToast}
             />
           ) : activeTab === 'english' ? (
             <EnglishView
