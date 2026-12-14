@@ -115,7 +115,7 @@ function createWindow(appUrl) {
         await mainWindow.webContents.executeJavaScript(`(() => {
           const closeBtns = Array.from(document.querySelectorAll('button'));
           window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
-          const shelfBtn = closeBtns.find((b) => b.innerText.includes('我的书库'));
+          const shelfBtn = closeBtns.find((b) => (b.innerText || '').includes('我的书库') || (b.getAttribute('title') || '').includes('我的书库'));
           if (shelfBtn) shelfBtn.click();
         })()`);
         await new Promise((r) => setTimeout(r, 300));

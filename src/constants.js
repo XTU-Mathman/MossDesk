@@ -9,9 +9,13 @@ export const MODULES = [
 export const MODULE_MAP = Object.fromEntries(MODULES.map((m) => [m.id, m]));
 
 export const THEMES = [
-  { id: 'matcha', label: '森系抹茶' },
-  { id: 'paper', label: '暖纸极简' },
-  { id: 'forest', label: '静谧深林' },
+  { id: 'matcha', label: '森系抹茶', desc: '柔和圆角 · 清新自然', dot: '#5e8b49' },
+  { id: 'paper', label: '暖纸极简', desc: '温润米白 · 舒适护眼', dot: '#8c6d46' },
+  { id: 'forest', label: '静谧深林', desc: '深绿暗色 · 夜间专注', dot: '#8ec07c' },
+  { id: 'aurora', label: '液态玻璃', desc: '极光渐变 · 高透磨砂', dot: '#6366f1' },
+  { id: 'retro', label: '复古手账', desc: '方格纸纹 · 粗框立体', dot: '#f59e0b' },
+  { id: 'cyber', label: '赛博终端', desc: '暗夜点阵 · 霓虹等宽', dot: '#22d3ee' },
+  { id: 'ink', label: '典雅书卷', desc: '宣纸衬线 · 朱砂印红', dot: '#b83b32' },
 ];
 
 export const AI_PRESETS = [

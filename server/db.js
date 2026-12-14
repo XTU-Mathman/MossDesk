@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ensureDataDirs, syncNoteToDisk } from './storage.js';
+import { SEED_VOCAB } from './englishSeed.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -276,17 +277,143 @@ export function initDatabase() {
       UNIQUE(study_date, course_id)
     );
 
+    CREATE TABLE IF NOT EXISTS english_vocab (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      word TEXT NOT NULL UNIQUE,
+      phonetic TEXT DEFAULT '',
+      pos TEXT DEFAULT '',
+      meaning TEXT NOT NULL,
+      exam TEXT NOT NULL DEFAULT 'IELTS',
+      topic TEXT DEFAULT '核心高频',
+      example TEXT DEFAULT '',
+      example_cn TEXT DEFAULT '',
+      synonyms TEXT DEFAULT '',
+      mnemonic TEXT DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'new',
+      reps INTEGER NOT NULL DEFAULT 0,
+      interval_days INTEGER NOT NULL DEFAULT 0,
+      ease_factor REAL NOT NULL DEFAULT 2.5,
+      next_review_date TEXT NOT NULL DEFAULT '',
+      lapses INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS english_essays (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      kind TEXT NOT NULL DEFAULT 'writing',
+      exam TEXT NOT NULL DEFAULT 'IELTS Task 2',
+      prompt_title TEXT NOT NULL,
+      prompt_text TEXT DEFAULT '',
+      user_text TEXT NOT NULL,
+      word_count INTEGER NOT NULL DEFAULT 0,
+      score_label TEXT DEFAULT '',
+      feedback_md TEXT DEFAULT '',
+      model TEXT DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS english_corpus (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      text TEXT NOT NULL,
+      source TEXT DEFAULT '',
+      tag TEXT DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS english_study_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      study_date TEXT NOT NULL UNIQUE,
+      words_reviewed INTEGER NOT NULL DEFAULT 0,
+      minutes INTEGER NOT NULL DEFAULT 0,
+      listening_done INTEGER NOT NULL DEFAULT 0,
+      writing_done INTEGER NOT NULL DEFAULT 0
+    );
+
     CREATE INDEX IF NOT EXISTS idx_course_episodes_course ON course_episodes(course_id);
     CREATE INDEX IF NOT EXISTS idx_course_notes_course ON course_notes(course_id);
     CREATE INDEX IF NOT EXISTS idx_course_subtitles_course ON course_subtitles(course_id, ep_index);
     CREATE INDEX IF NOT EXISTS idx_course_mistakes_course ON course_mistakes(course_id);
     CREATE INDEX IF NOT EXISTS idx_course_ai_messages_course ON course_ai_messages(course_id);
     CREATE INDEX IF NOT EXISTS idx_course_study_logs_date ON course_study_logs(study_date);
+    CREATE INDEX IF NOT EXISTS idx_english_vocab_exam_review ON english_vocab(exam, next_review_date);
   `);
 
   migrateBookshelfColumns(db);
   seedFreshDatabase(db, dataDir);
+  seedEnglishVocabIfEmpty(db);
   return { db, dbPath, dataDir };
+}
+
+function seedEnglishVocabIfEmpty(db) {
+  const dictVerRow = db.prepare("SELECT value FROM settings WHERE key = 'english_dict_version'").get();
+  if (dictVerRow && dictVerRow.value === 'qwerty-v2-enriched') return;
+
+  const today = getTodayStr();
+  const nowIso = new Date().toISOString();
+  const ins = db.prepare(`
+    INSERT OR IGNORE INTO english_vocab
+      (word, phonetic, us_phonetic, pos, meaning, exam, exam_tags, topic, example, example_cn, synonyms, mnemonic, status, reps, interval_days, ease_factor, next_review_date, lapses, is_starred, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', 0, 0, 2.5, ?, 0, 0, ?)
+  `);
+  const appendTag = db.prepare(`
+    UPDATE english_vocab
+    SET exam_tags = CASE
+      WHEN instr(exam_tags, ?) = 0 THEN exam_tags || ?
+      ELSE exam_tags
+    END,
+    phonetic = CASE WHEN phonetic = '' THEN ? ELSE phonetic END,
+    us_phonetic = CASE WHEN us_phonetic = '' THEN ? ELSE us_phonetic END,
+    example = CASE WHEN example = '' THEN ? ELSE example END,
+    example_cn = CASE WHEN example_cn = '' THEN ? ELSE example_cn END,
+    synonyms = CASE WHEN synonyms = '' THEN ? ELSE synonyms END,
+    mnemonic = CASE WHEN mnemonic = '' THEN ? ELSE mnemonic END
+    WHERE word = ?
+  `);
+
+  db.exec('BEGIN');
+  try {
+    // Backfill exam_tags for any existing rows
+    db.exec("UPDATE english_vocab SET exam_tags = ',' || exam || ',' WHERE exam_tags = '' OR exam_tags IS NULL");
+
+    // 1. Curated high-frequency words with full examples, synonyms & mnemonics
+    for (const v of SEED_VOCAB) {
+      const w = String(v.word || '').trim().toLowerCase();
+      if (!w) continue;
+      const tag = `,${v.exam},`;
+      const r = ins.run(w, v.phonetic || '', v.phonetic || '', v.pos || '', v.meaning, v.exam, tag, v.topic || '核心精讲', v.example || '', v.example_cn || '', v.synonyms || '', v.mnemonic || '', today, nowIso);
+      if (r.changes === 0) {
+        appendTag.run(tag, `${v.exam},`, v.phonetic || '', v.phonetic || '', v.example || '', v.example_cn || '', v.synonyms || '', v.mnemonic || '', w);
+      }
+    }
+
+    // 2. Full open-source CET-4 (2607), CET-6 (2345), IELTS (3575) authoritative dictionaries
+    const dictSpecs = [
+      { exam: 'IELTS', file: 'ielts.json', topic: '雅思核心大纲' },
+      { exam: 'CET6', file: 'cet6.json', topic: '六级考纲词库' },
+      { exam: 'CET4', file: 'cet4.json', topic: '四级考纲词库' },
+    ];
+    for (const spec of dictSpecs) {
+      const fp = path.join(PROJECT_ROOT, 'server', 'dicts', spec.file);
+      if (!fs.existsSync(fp)) continue;
+      let list = [];
+      try { list = JSON.parse(fs.readFileSync(fp, 'utf8')); } catch { list = []; }
+      const tag = `,${spec.exam},`;
+      for (const item of list) {
+        const w = String(item.w || '').trim().toLowerCase();
+        if (!w || !item.m) continue;
+        const r = ins.run(w, item.uk || item.us || '', item.us || item.uk || '', '', item.m, spec.exam, tag, spec.topic, item.example || '', item.example_cn || '', item.synonyms || '', item.mnemonic || '', today, nowIso);
+        if (r.changes === 0) {
+          appendTag.run(tag, `${spec.exam},`, item.uk || '', item.us || '', item.example || '', item.example_cn || '', item.synonyms || '', item.mnemonic || '', w);
+        }
+      }
+    }
+
+    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('english_dict_version', 'qwerty-v2-enriched')").run();
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    console.warn('English dict seed warning:', err.message);
+  }
 }
 
 function migrateBookshelfColumns(db) {
@@ -367,6 +494,22 @@ function migrateBookshelfColumns(db) {
   if (!cNoteCols.has('image_data')) {
     db.exec("ALTER TABLE course_notes ADD COLUMN image_data TEXT DEFAULT ''");
   }
+  const evCols = new Set(db.prepare('PRAGMA table_info(english_vocab)').all().map((c) => c.name));
+  if (!evCols.has('is_starred')) {
+    db.exec('ALTER TABLE english_vocab ADD COLUMN is_starred INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!evCols.has('exam_tags')) {
+    db.exec("ALTER TABLE english_vocab ADD COLUMN exam_tags TEXT NOT NULL DEFAULT ''");
+  }
+  if (!evCols.has('us_phonetic')) {
+    db.exec("ALTER TABLE english_vocab ADD COLUMN us_phonetic TEXT DEFAULT ''");
+  }
+
+  const elCols = new Set(db.prepare('PRAGMA table_info(english_study_logs)').all().map((c) => c.name));
+  if (!elCols.has('reading_done')) db.exec('ALTER TABLE english_study_logs ADD COLUMN reading_done INTEGER NOT NULL DEFAULT 0');
+  const eeCols = new Set(db.prepare('PRAGMA table_info(english_essays)').all().map((c) => c.name));
+  if (!eeCols.has('draft_no')) db.exec('ALTER TABLE english_essays ADD COLUMN draft_no INTEGER NOT NULL DEFAULT 1');
+  if (!eeCols.has('parent_id')) db.exec('ALTER TABLE english_essays ADD COLUMN parent_id INTEGER NOT NULL DEFAULT 0');
 
   // Ensure at least one book is marked current if books exist
   const hasCurrent = db.prepare('SELECT COUNT(*) AS cnt FROM reading WHERE is_current = 1').get().cnt;
@@ -522,6 +665,25 @@ export function getMonthHeatmap(db, year, month) {
       }
     }
   }
+  // Merge English study activity into monthly heatmap
+  const engRows = db.prepare(`
+    SELECT study_date, words_reviewed, minutes, listening_done, writing_done, reading_done
+    FROM english_study_logs
+    WHERE study_date LIKE ?
+  `).all(`${prefix}%`);
+  for (const er of engRows) {
+    const day = Number(er.study_date.slice(8, 10));
+    const score = (Number(er.words_reviewed) > 0 ? 1 : 0) + (Number(er.listening_done) > 0 ? 1 : 0) + (Number(er.writing_done) > 0 ? 1 : 0) + (Number(er.reading_done) > 0 ? 1 : 0);
+    if (!Number.isNaN(day) && score > 0) {
+      if (!result[day]) {
+        result[day] = { total: score, done: score, courseMinutes: 0, englishWords: Number(er.words_reviewed) || 0 };
+      } else {
+        result[day].total += score;
+        result[day].done += score;
+        result[day].englishWords = (result[day].englishWords || 0) + (Number(er.words_reviewed) || 0);
+      }
+    }
+  }
   return result;
 }
 
@@ -535,5 +697,7 @@ export function getRecordedDays(db) {
   for (const r of fileDates) if (r.d) dates.add(r.d);
   const studyDates = db.prepare('SELECT DISTINCT study_date AS d FROM course_study_logs WHERE minutes > 0').all();
   for (const r of studyDates) if (r.d) dates.add(r.d);
+  const engDates = db.prepare('SELECT DISTINCT study_date AS d FROM english_study_logs WHERE words_reviewed > 0 OR listening_done > 0 OR writing_done > 0 OR reading_done > 0').all();
+  for (const r of engDates) if (r.d) dates.add(r.d);
   return Math.max(1, dates.size);
 }

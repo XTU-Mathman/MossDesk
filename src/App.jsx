@@ -15,6 +15,7 @@ import AiReviewCard from './components/AiReviewCard.jsx';
 import FileVaultView from './components/FileVaultView.jsx';
 import BookshelfView from './components/BookshelfView.jsx';
 import CoursesView from './components/CoursesView.jsx';
+import EnglishView from './components/EnglishView.jsx';
 import BookReaderModal from './components/BookReaderModal.jsx';
 import KnowledgeView from './components/KnowledgeView.jsx';
 import GoalsView from './components/GoalsView.jsx';
@@ -493,6 +494,8 @@ export default function App() {
           onBackup={handleBackupNow}
           backingUp={backingUp}
           tasksCount={data.tasks.length}
+          todayTasks={todayTasks}
+          onToggleTask={handleToggleTask}
           booksCount={(data.books || []).length}
           coursesCount={(data.courses || []).length}
           filesCount={data.files.length}
@@ -501,6 +504,11 @@ export default function App() {
           onSelectFolder={setSelectedFolder}
           onSelectBookStatus={setBookStatusFilter}
           storageStats={data.storageStats}
+          deadlinesJson={data.settings?.deadlines_json || ''}
+          onSaveDeadlines={async (nextJson) => {
+            await api.updateSettings({ deadlines_json: nextJson });
+            await refreshAll();
+          }}
           heatmap={data.heatmap}
           today={today}
           mobileOpen={mobileSidebarOpen}
@@ -514,6 +522,7 @@ export default function App() {
           }`}
         >
           <HeroBanner
+            theme={theme}
             quote={data.settings?.quote || '坚冰还盖着北海的时候，我看见了怒放的梅花'}
             onSaveQuote={handleSaveQuote}
             weeklyRate={weeklyRate}
@@ -523,61 +532,6 @@ export default function App() {
             todayTotal={todayTasks.length}
             recordedDays={data.recordedDays}
           />
-
-          {/* Top Module Navigation Tabs */}
-          <div
-            className="flex items-center justify-between gap-3 border-b pb-1.5 overflow-x-auto whitespace-nowrap desk-scrollbar shrink-0"
-            style={{ borderColor: 'var(--desk-border)' }}
-          >
-            <div className="flex items-center gap-1">
-              {[
-                { id: 'overview', label: '总览' },
-                { id: 'tasks', label: `✅ 任务清单 (${data.tasks.length})` },
-                { id: 'bookshelf', label: `📚 我的书库 (${(data.books || []).length})` },
-                { id: 'courses', label: `🎓 在线课程 (${(data.courses || []).length})` },
-                { id: 'research', label: '🔬 科研' },
-                { id: 'reading', label: '📖 阅读' },
-                { id: 'fitness', label: '🏃 健身' },
-                { id: 'finance', label: '💰 理财' },
-                { id: 'files', label: `📎 文件资料库 (${data.files.length})` },
-                { id: 'knowledge', label: `📘 知识库 (${data.notes.length})` },
-                { id: 'goals', label: '🎯 目标管理' },
-              ].map((t) => {
-                const active = activeTab === t.id;
-                return (
-                  <button
-                    key={t.id}
-                    type="button"
-                    onClick={() => setActiveTab(t.id)}
-                    className="px-2.5 py-1 rounded-xl text-xs transition cursor-pointer"
-                    style={{
-                      backgroundColor: active ? 'var(--desk-accent-soft)' : 'transparent',
-                      color: active ? 'var(--desk-accent-strong)' : 'var(--desk-muted)',
-                      fontWeight: active ? 600 : 500,
-                    }}
-                  >
-                    {t.label}
-                  </button>
-                );
-              })}
-            </div>
-
-            {highlightModule && (
-              <div className="flex items-center gap-2 text-xs shrink-0">
-                <span style={{ color: 'var(--desk-accent-strong)' }}>
-                  高亮模块：{MODULE_MAP[highlightModule]?.name}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('overview')}
-                  className="px-2 py-0.5 rounded-lg border cursor-pointer"
-                  style={{ borderColor: 'var(--desk-border)', backgroundColor: 'var(--desk-card)' }}
-                >
-                  返回总览
-                </button>
-              </div>
-            )}
-          </div>
 
           {/* Main View Switcher */}
           {activeTab === 'tasks' ? (
@@ -636,6 +590,12 @@ export default function App() {
               aiModel={data.settings?.ai_model}
               externalCourseJump={pendingCourseJump}
               onClearExternalJump={() => setPendingCourseJump(null)}
+              onRefreshAll={() => refreshAll(data?.heatmap?.year, data?.heatmap?.month)}
+              onNotify={showToast}
+              onOpenAiSettings={() => { setSettingsTab('ai'); setSettingsOpen(true); }}
+            />
+          ) : activeTab === 'english' ? (
+            <EnglishView
               onRefreshAll={() => refreshAll(data?.heatmap?.year, data?.heatmap?.month)}
               onNotify={showToast}
               onOpenAiSettings={() => { setSettingsTab('ai'); setSettingsOpen(true); }}

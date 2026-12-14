@@ -90,6 +90,29 @@ export const api = {
   createCourseStudyPlan: (courseId, payload) => request(`/api/courses/${courseId}/study-plan`, { method: 'POST', body: JSON.stringify(payload) }),
   getEpisodeStreamUrl: (epId) => `/api/course-episodes/${epId}/stream`,
 
+  // English Learning (IELTS & CET-4/6) APIs
+  getEnglishDashboard: (exam = 'ALL') => request(`/api/english/dashboard?exam=${encodeURIComponent(exam)}`),
+  getEnglishPastPaper: (id) => request(`/api/english/past-papers/${encodeURIComponent(id)}`),
+  searchEnglishVocab: ({ exam = 'ALL', q = '', page = 1, limit = 50 } = {}) =>
+    request(`/api/english/vocab/search?exam=${encodeURIComponent(exam)}&q=${encodeURIComponent(q)}&page=${page}&limit=${limit}`),
+  addEnglishVocab: (payload) => request('/api/english/vocab', { method: 'POST', body: JSON.stringify(payload) }),
+  importEnglishVocab: (payload) => request('/api/english/vocab/import', { method: 'POST', body: JSON.stringify(payload) }),
+  updateEnglishVocab: (id, patch) => request(`/api/english/vocab/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+  reviewEnglishVocab: (id, quality) => request(`/api/english/vocab/${id}/review`, { method: 'POST', body: JSON.stringify({ quality }) }),
+  deleteEnglishVocab: (id) => request(`/api/english/vocab/${id}`, { method: 'DELETE' }),
+  getEnglishAudioUrl: (word, accent = 'uk') => `/api/english/audio?word=${encodeURIComponent(word)}&accent=${encodeURIComponent(accent)}`,
+  getEnglishAnkiUrl: (exam = 'ALL') => `/api/english/vocab/export-anki?exam=${encodeURIComponent(exam)}`,
+  logEnglishStudy: (payload) => request('/api/english/log', { method: 'POST', body: JSON.stringify(payload) }),
+  runEnglishAi: (payload) => request('/api/english/ai', { method: 'POST', body: JSON.stringify(payload) }),
+  getEnglishSkills: () => request('/api/english/skills'),
+  createEnglishSprintPlan: (payload) => request('/api/english/sprint-plan', { method: 'POST', body: JSON.stringify(payload || {}) }),
+  getEnglishCorpus: () => request('/api/english/corpus'),
+  addEnglishCorpus: (payload) => request('/api/english/corpus', { method: 'POST', body: JSON.stringify(payload) }),
+  deleteEnglishCorpus: (id) => request(`/api/english/corpus/${id}`, { method: 'DELETE' }),
+  exportEnglishSprintBooklet: () => request('/api/english/sprint-booklet', { method: 'POST' }),
+  scanEnglishVocab: (words) => request('/api/english/vocab/scan', { method: 'POST', body: JSON.stringify({ words }) }),
+  exportEnglishEssayToKb: (id) => request(`/api/english/essays/${id}/export-kb`, { method: 'POST' }),
+
   uploadFile(file, { moduleName = '科研', category = 'auto', onProgress } = {}) {
     if (typeof onProgress === 'function' && typeof XMLHttpRequest !== 'undefined') {
       return new Promise((resolve, reject) => {

@@ -1146,3 +1146,315 @@ export async function runCourseAiTool(db, courseId, payload = {}) {
 
   throw new Error(`不支持的课程 AI 工具模式: ${mode}`);
 }
+
+/**
+ * IELTS & CET-4/6 AI Study Engine.
+ * mode: 'grade_writing' | 'grade_speaking' | 'analyze_reading' | 'lookup_word' | 'generate_vocab'
+ */
+export async function runEnglishAi(db, payload = {}) {
+  const settings = getSettingsMap(db);
+  if (!isAiConfigured(settings)) {
+    const err = new Error('尚未配置 AI 接口和 API Key，请先在右上角「设置」中配置后使用英语 AI 精批与导师功能。');
+    err.needsConfig = true;
+    throw err;
+  }
+
+  const mode = String(payload.mode || 'grade_writing');
+  const exam = String(payload.exam || 'IELTS Task 2');
+  const modelName = settings.ai_model || 'AI';
+
+  if (mode === 'grade_writing') {
+    const promptTitle = String(payload.prompt_title || '英语写作练习').trim();
+    const promptText = String(payload.prompt_text || '').trim();
+    const userText = String(payload.user_text || '').trim();
+    if (!userText) throw new Error('请先输入你的英文作文或翻译内容再提交批改');
+
+    const isIelts = /ielts/i.test(exam);
+    const rubric = isIelts
+      ? '请严格按照雅思官方写作 4 项标准（TR 任务回应、CC 连贯与衔接、LR 词汇丰富度、GRA 语法多样性与准确性）逐项给出 0–9.0 估分与总分（第一行请以 `估分：X.X / 9.0` 开头）。'
+      : '请严格按照大学英语四六级（CET-4/6）官方 15 分制及 106.5 分折算标准给出估分（第一行请以 `估分：XX / 15（约 XX / 106.5）` 开头）。';
+
+    const reply = await callChatCompletions({
+      baseUrl: settings.ai_base_url,
+      apiKey: settings.ai_api_key,
+      model: settings.ai_model,
+      messages: [
+        {
+          role: 'system',
+          content: `你是拥有 10 年阅卷经验的雅思/四六级官方考官。${rubric}\n输出结构：\n1. **官方维度估分与总评**\n2. **逐句语法/中式表达纠错**（原句 → 修改句 → 原因）\n3. **高分同义替换与亮眼词伙建议**（Markdown 表格）\n4. **高分升格范文**（保留考生核心观点，升格为雅思 7.5+ 或四六级满分表达）。`,
+        },
+        {
+          role: 'user',
+          content: `考试类型：${exam}\n题目：${promptText || promptTitle}\n\n考生作答：\n${userText}`,
+        },
+      ],
+      temperature: 0.35,
+      maxTokens: 2000,
+    });
+
+    const scoreMatch = reply.match(/估分[：:]\s*([^\n\r]+)/);
+    const scoreLabel = scoreMatch ? scoreMatch[1].trim().slice(0, 40) : (isIelts ? '6.5 / 9.0' : '11 / 15');
+    const wordCount = userText.split(/\s+/).filter(Boolean).length;
+    const nowIso = new Date().toISOString();
+    const parentId = Number(payload.parent_id || 0);
+    const parent = parentId ? db.prepare('SELECT id, draft_no FROM english_essays WHERE id = ?').get(parentId) : null;
+    const info = db.prepare(`
+      INSERT INTO english_essays (kind, exam, prompt_title, prompt_text, user_text, word_count, score_label, feedback_md, model, created_at, draft_no, parent_id)
+      VALUES ('writing', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(exam, promptTitle, promptText, userText, wordCount, scoreLabel, reply, modelName, nowIso, parent ? (parent.draft_no || 1) + 1 : 1, parent ? parent.id : 0);
+
+    const today = nowIso.slice(0, 10);
+    db.prepare(`
+      INSERT INTO english_study_logs (study_date, words_reviewed, minutes, listening_done, writing_done)
+      VALUES (?, 0, 15, 0, 1)
+      ON CONFLICT(study_date) DO UPDATE SET writing_done = writing_done + 1, minutes = minutes + 15
+    `).run(today);
+
+    return {
+      mode,
+      essay: db.prepare('SELECT * FROM english_essays WHERE id = ?').get(info.lastInsertRowid),
+      markdown: reply,
+      model: modelName,
+    };
+  }
+
+  if (mode === 'parse_syntax') {
+    const sentence = String(payload.sentence || '').trim().slice(0, 700);
+    if (!sentence) throw new Error('请先选中或输入一个英文长难句');
+    const raw = await callChatCompletions({
+      baseUrl: settings.ai_base_url,
+      apiKey: settings.ai_api_key,
+      model: settings.ai_model,
+      messages: [
+        {
+          role: 'system',
+          content: '你是英语语法分析专家。把用户给的英文句子按原顺序切分成连续片段（拼接后必须与原句逐字一致），并给每段标注语法成分。role 只能取：subject(主语)、predicate(谓语)、object(宾语)、attributive(定语/定语从句)、adverbial(状语/状语从句)、nonfinite(非谓语结构)、complement(补语/表语)、connective(连接词)、other。严格只输出 JSON：{"segments":[{"text":"...","role":"subject","note":"简短中文说明"}],"backbone":"主干：...","translation":"中文翻译"}。',
+        },
+        { role: 'user', content: sentence },
+      ],
+      temperature: 0.1,
+      maxTokens: 1200,
+    });
+    let data = null;
+    try {
+      const m = raw.match(/\{[\s\S]*\}/);
+      data = JSON.parse(m ? m[0] : raw);
+    } catch {
+      throw new Error('AI 返回的语法拆解格式无法解析，请重试一次');
+    }
+    if (!Array.isArray(data.segments) || !data.segments.length) throw new Error('AI 未返回有效的成分切分，请重试');
+    return { mode, parse: data, model: modelName };
+  }
+
+  if (mode === 'ocr_handwriting') {
+    const imageData = String(payload.image_data || '');
+    if (!/^data:image\//.test(imageData)) throw new Error('请上传一张手写作文的图片');
+    let text = '';
+    try {
+      text = await callChatCompletions({
+        baseUrl: settings.ai_base_url,
+        apiKey: settings.ai_api_key,
+        model: settings.ai_model,
+        messages: [
+          {
+            role: 'system',
+            content: '你是手写英文识别专家。请逐字转录图片中的手写英文作文，保留原有拼写错误与语法错误（不要纠正），保持段落换行。只输出转录出的英文正文，不要任何解释。字迹无法辨认处用 [?] 标记。',
+          },
+          {
+            role: 'user',
+            content: [
+              { type: 'text', text: '请转录这张手写英文作文：' },
+              { type: 'image_url', image_url: { url: imageData } },
+            ],
+          },
+        ],
+        temperature: 0,
+        maxTokens: 1800,
+      });
+    } catch (err) {
+      const e = new Error(`当前模型可能不支持图片识别（需多模态模型，如 gpt-4o / gemini / qwen-vl）：${err.message}`);
+      throw e;
+    }
+    return { mode, text: String(text || '').trim(), model: modelName };
+  }
+
+  if (mode === 'speaking_followup') {
+    const topic = String(payload.topic || 'daily life').slice(0, 200);
+    const part = String(payload.part || 'Part 3').slice(0, 20);
+    const maxTurns = Math.max(2, Math.min(8, Number(payload.max_turns || 4)));
+    const history = (Array.isArray(payload.history) ? payload.history : []).slice(-16)
+      .map((h) => ({ role: h.role === 'candidate' ? 'candidate' : 'examiner', text: String(h.text || '').slice(0, 900) }));
+    const answered = history.filter((h) => h.role === 'candidate').length;
+    if (answered >= maxTurns) return { mode, done: true, question: '', answered, model: modelName };
+    const transcript = history.map((h) => `${h.role === 'examiner' ? 'Examiner' : 'Candidate'}: ${h.text}`).join('\n');
+    const question = await callChatCompletions({
+      baseUrl: settings.ai_base_url,
+      apiKey: settings.ai_api_key,
+      model: settings.ai_model,
+      messages: [
+        {
+          role: 'system',
+          content: `你是雅思口语真人考官，正在进行 ${part} 对话，话题：${topic}。根据考生上一句回答，追问 1 个自然、有针对性的英文问题（抓住对方提到的具体细节，如原因、对比、假设或影响；难度随轮次递增；${part.includes('3') ? '偏抽象与社会层面讨论' : '贴近个人经历'}）。只输出这一个问题本身，不超过 25 个英文单词，不要点评、不要中文、不要前缀。`,
+        },
+        { role: 'user', content: transcript || `Begin the discussion about ${topic}.` },
+      ],
+      temperature: 0.7,
+      maxTokens: 120,
+    });
+    const q = String(question || '').trim().replace(/^Examiner:\s*/i, '').split('\n')[0].slice(0, 300);
+    return { mode, done: false, question: q, answered, remaining: maxTurns - answered, model: modelName };
+  }
+
+  if (mode === 'grade_speaking') {
+    const promptTitle = String(payload.prompt_title || 'IELTS Speaking').trim();
+    const promptText = String(payload.prompt_text || '').trim();
+    const userText = String(payload.user_text || '').trim();
+    if (!userText) throw new Error('请先口述或输入你的英文口语回答');
+
+    const reply = await callChatCompletions({
+      baseUrl: settings.ai_base_url,
+      apiKey: settings.ai_api_key,
+      model: settings.ai_model,
+      messages: [
+        {
+          role: 'system',
+          content: '你是资深雅思口语考官。第一行必须以 `口语估分：X.X / 9.0` 开头。请按 FC(流利连贯)、LR(地道词汇)、GRA(语法多样性) 点评考生回答，指出中式表达，并给出 1 段自然口语化的 **Band 7.5+ 母语者地道改写示范** 以及 5 个可直接背诵的加分地道短语（Idiomatic Expressions）。',
+        },
+        {
+          role: 'user',
+          content: `口语题卡：${promptTitle}\n问题列表：\n${promptText}\n\n考生回答稿：\n${userText}`,
+        },
+      ],
+      temperature: 0.45,
+      maxTokens: 1600,
+    });
+
+    const scoreMatch = reply.match(/口语估分[：:]\s*([^\n\r]+)/);
+    const scoreLabel = scoreMatch ? scoreMatch[1].trim().slice(0, 40) : '6.5 / 9.0';
+    const wordCount = userText.split(/\s+/).filter(Boolean).length;
+    const nowIso = new Date().toISOString();
+    const info = db.prepare(`
+      INSERT INTO english_essays (kind, exam, prompt_title, prompt_text, user_text, word_count, score_label, feedback_md, model, created_at)
+      VALUES ('speaking', 'IELTS Speaking', ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(promptTitle, promptText, userText, wordCount, scoreLabel, reply, modelName, nowIso);
+
+    const today = nowIso.slice(0, 10);
+    db.prepare(`
+      INSERT INTO english_study_logs (study_date, words_reviewed, minutes, listening_done, writing_done)
+      VALUES (?, 0, 10, 0, 1)
+      ON CONFLICT(study_date) DO UPDATE SET writing_done = writing_done + 1, minutes = minutes + 10
+    `).run(today);
+
+    return {
+      mode,
+      essay: db.prepare('SELECT * FROM english_essays WHERE id = ?').get(info.lastInsertRowid),
+      markdown: reply,
+      model: modelName,
+    };
+  }
+
+  if (mode === 'analyze_reading') {
+    const passage = String(payload.passage || '').trim();
+    if (!passage) throw new Error('请先输入或选择一段英文精读文章');
+    const reply = await callChatCompletions({
+      baseUrl: settings.ai_base_url,
+      apiKey: settings.ai_api_key,
+      model: settings.ai_model,
+      messages: [
+        {
+          role: 'system',
+          content: '你是顶尖雅思/四六级阅读名师。请对这段英文进行深度精读拆解：\n1. **一句话主旨与逻辑结构**\n2. **核心长难句拆解**（挑出 2-3 句最复杂的长难句，拆出主干、从句/非谓语修饰及精准中文翻译）\n3. **雅思/四六级高频同义替换对照表（Paraphrasing）**（Markdown 表格：原文表达 | 考题常见同义替换 | 中文含义）\n4. **核心考点词汇精讲**。',
+        },
+        { role: 'user', content: passage.slice(0, 4500) },
+      ],
+      temperature: 0.35,
+      maxTokens: 1800,
+    });
+    return { mode, markdown: reply, model: modelName };
+  }
+
+  if (mode === 'lookup_word') {
+    const word = String(payload.word || '').trim();
+    const context = String(payload.context || '').trim();
+    if (!word) throw new Error('请输入要查询的单词');
+    const raw = await callChatCompletions({
+      baseUrl: settings.ai_base_url,
+      apiKey: settings.ai_api_key,
+      model: settings.ai_model,
+      messages: [
+        {
+          role: 'system',
+          content: '你是精准的英汉词典与雅思词汇专家。请严格只输出一个 JSON 对象（不要多余说明）：{"word":"原词","phonetic":"/音标/","pos":"词性","meaning":"精准中文释义","synonyms":"2-4个英文同义替换词","example":"地道英文例句","example_cn":"例句中文翻译","mnemonic":"简短词根词缀或联想法助记"}。',
+        },
+        { role: 'user', content: `单词：${word}${context ? `\n语境：${context.slice(0, 300)}` : ''}` },
+      ],
+      temperature: 0.2,
+      maxTokens: 450,
+    });
+    let entry = null;
+    try {
+      const m = raw.match(/\{[\s\S]*\}/);
+      entry = JSON.parse(m ? m[0] : raw);
+    } catch {
+      entry = { word, phonetic: '', pos: '', meaning: raw.slice(0, 200), synonyms: '', example: '', example_cn: '', mnemonic: '' };
+    }
+    return { mode, entry, model: modelName };
+  }
+
+  if (mode === 'generate_vocab') {
+    const topic = String(payload.topic || '人工智能与教育').trim();
+    const targetExam = String(payload.exam || 'IELTS').toUpperCase();
+    const raw = await callChatCompletions({
+      baseUrl: settings.ai_base_url,
+      apiKey: settings.ai_api_key,
+      model: settings.ai_model,
+      messages: [
+        {
+          role: 'system',
+          content: `你是雅思/四六级词汇编纂专家。请围绕主题生成 8 个高质量、真题高频的 ${targetExam} 核心词汇，严格只输出 JSON 数组：[{"word":"...","phonetic":"/.../","pos":"v./n./adj.","meaning":"中文释义","example":"地道真题例句","example_cn":"例句翻译","synonyms":"英文同义替换词","mnemonic":"词根助记"}]。`,
+        },
+        { role: 'user', content: `考试目标：${targetExam}，话题主题：${topic}` },
+      ],
+      temperature: 0.5,
+      maxTokens: 1800,
+    });
+    let list = [];
+    try {
+      const m = raw.match(/\[[\s\S]*\]/);
+      list = JSON.parse(m ? m[0] : raw);
+      if (!Array.isArray(list)) list = [];
+    } catch {
+      list = [];
+    }
+    const today = new Date().toISOString().slice(0, 10);
+    const nowIso = new Date().toISOString();
+    const ins = db.prepare(`
+      INSERT OR IGNORE INTO english_vocab
+        (word, phonetic, pos, meaning, exam, topic, example, example_cn, synonyms, mnemonic, status, reps, interval_days, ease_factor, next_review_date, lapses, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', 0, 0, 2.5, ?, 0, ?)
+    `);
+    let added = 0;
+    for (const item of list) {
+      const w = String(item.word || '').trim().toLowerCase();
+      if (!w || !item.meaning) continue;
+      const r = ins.run(
+        w,
+        String(item.phonetic || ''),
+        String(item.pos || ''),
+        String(item.meaning || ''),
+        targetExam,
+        topic,
+        String(item.example || ''),
+        String(item.example_cn || ''),
+        String(item.synonyms || ''),
+        String(item.mnemonic || ''),
+        today,
+        nowIso,
+      );
+      if (r.changes > 0) added += 1;
+    }
+    return { mode, added, totalGenerated: list.length, model: modelName };
+  }
+
+  throw new Error(`不支持的英语 AI 模式: ${mode}`);
+}

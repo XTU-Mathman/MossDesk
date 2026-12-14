@@ -4,6 +4,7 @@ import {
   CheckSquare,
   Library,
   PlayCircle,
+  Languages,
   FolderOpen,
   BookOpen,
   Target,
@@ -13,6 +14,12 @@ import {
   Search,
   ChevronLeft,
   ChevronRight,
+  Play,
+  Pause,
+  RotateCcw,
+  Plus,
+  Trash2,
+  Clock,
 } from 'lucide-react';
 import { formatBytes, getIsoWeekNumber } from '../constants.js';
 
@@ -27,6 +34,8 @@ export default function Sidebar({
   onBackup,
   backingUp,
   tasksCount,
+  todayTasks = [],
+  onToggleTask,
   booksCount,
   coursesCount = 0,
   filesCount,
@@ -35,6 +44,8 @@ export default function Sidebar({
   onSelectFolder,
   onSelectBookStatus,
   storageStats,
+  deadlinesJson = '',
+  onSaveDeadlines,
   heatmap,
   today,
   mobileOpen,
@@ -43,6 +54,76 @@ export default function Sidebar({
   const [now, setNow] = useState(() => new Date());
   const [calYear, setCalYear] = useState(() => Number(today.slice(0, 4)));
   const [calMonth, setCalMonth] = useState(() => Number(today.slice(5, 7)));
+
+  // Compact Pomodoro Focus Timer
+  const [pomoMode, setPomoMode] = useState('focus'); // 'focus' | 'break'
+  const [pomoSec, setPomoSec] = useState(25 * 60);
+  const [pomoRunning, setPomoRunning] = useState(false);
+
+  useEffect(() => {
+    if (!pomoRunning) return undefined;
+    const iv = setInterval(() => {
+      setPomoSec((s) => {
+        if (s <= 1) {
+          setPomoRunning(false);
+          try {
+            const ctx = new (window.AudioContext || window.webkitAudioContext)();
+            const osc = ctx.createOscillator();
+            osc.frequency.value = 528;
+            osc.connect(ctx.destination);
+            osc.start();
+            setTimeout(() => { osc.stop(); ctx.close?.(); }, 350);
+          } catch { /* ignore */ }
+          return pomoMode === 'focus' ? 5 * 60 : 25 * 60;
+        }
+        return s - 1;
+      });
+    }, 1000);
+    return () => clearInterval(iv);
+  }, [pomoRunning, pomoMode]);
+
+  const switchPomo = (nextMode) => {
+    setPomoRunning(false);
+    setPomoMode(nextMode);
+    setPomoSec(nextMode === 'focus' ? 25 * 60 : 5 * 60);
+  };
+  const pomoMM = String(Math.floor(pomoSec / 60)).padStart(2, '0');
+  const pomoSS = String(pomoSec % 60).padStart(2, '0');
+
+  // Custom Deadlines Countdown
+  const [dlOpen, setDlOpen] = useState(false);
+  const [dlTitle, setDlTitle] = useState('');
+  const [dlDate, setDlDate] = useState('');
+  const deadlines = React.useMemo(() => {
+    try {
+      const arr = JSON.parse(deadlinesJson || '[]');
+      return Array.isArray(arr) ? [...arr].sort((a, b) => String(a.date).localeCompare(String(b.date))) : [];
+    } catch {
+      return [];
+    }
+  }, [deadlinesJson]);
+
+  const getDaysLeft = (dateStr) => {
+    if (!dateStr) return null;
+    const t0 = new Date(`${today}T00:00:00`).getTime();
+    const t1 = new Date(`${dateStr}T00:00:00`).getTime();
+    return Math.round((t1 - t0) / 86400000);
+  };
+
+  const handleAddDeadline = async (e) => {
+    e.preventDefault();
+    if (!dlTitle.trim() || !dlDate) return;
+    const next = [...deadlines, { id: Date.now(), title: dlTitle.trim(), date: dlDate }];
+    setDlTitle('');
+    setDlDate('');
+    setDlOpen(false);
+    await onSaveDeadlines?.(JSON.stringify(next));
+  };
+
+  const handleRemoveDeadline = async (id) => {
+    const next = deadlines.filter((d) => d.id !== id);
+    await onSaveDeadlines?.(JSON.stringify(next));
+  };
 
   useEffect(() => {
     const timer = setInterval(() => setNow(new Date()), 30000);
@@ -74,6 +155,7 @@ export default function Sidebar({
     { id: 'tasks', icon: CheckSquare, title: '任务清单', action: () => onSelectTab('tasks') },
     { id: 'bookshelf', icon: Library, title: '我的书库（书架）', action: () => onSelectTab('bookshelf') },
     { id: 'courses', icon: PlayCircle, title: '在线课程（本地视频 / B站 / 网课）', action: () => onSelectTab('courses') },
+    { id: 'english', icon: Languages, title: '英语学习（雅思 / 四六级）', action: () => onSelectTab('english') },
     { id: 'files', icon: FolderOpen, title: '文件资料库（上传与预览）', action: () => onSelectTab('files') },
     { id: 'knowledge', icon: BookOpen, title: '我的知识库（Markdown 笔记）', action: () => onSelectTab('knowledge') },
     { id: 'goals', icon: Target, title: '目标管理 (OKR)', action: () => onSelectTab('goals') },
@@ -163,7 +245,7 @@ export default function Sidebar({
         } w-[264px] shrink-0 border-r flex-col justify-between p-3 gap-3`}
         style={{ backgroundColor: 'var(--desk-sidebar)', borderColor: 'var(--desk-border)' }}
       >
-        <div className="space-y-3 overflow-y-auto desk-scrollbar pr-0.5 flex-1">
+        <div className="space-y-3 overflow-y-auto desk-scrollbar pr-0.5 shrink-0 max-h-[66%]">
           {/* Single Clean Clock & Mini Calendar */}
           <div className="desk-card rounded-2xl p-3 space-y-2.5">
             <div className="flex items-start justify-between gap-2">
@@ -242,255 +324,206 @@ export default function Sidebar({
             </div>
           </div>
 
-          {/* Directory Tree */}
-          <div className="space-y-1 text-xs">
-            <div className="px-2 py-1 flex items-center justify-between">
-              <span className="font-semibold tracking-wide" style={{ color: 'var(--desk-muted)' }}>目录结构</span>
-              <span style={{ color: 'var(--desk-muted)' }}>本地同步</span>
-            </div>
-
-            {/* 00 Home */}
-            <div className="space-y-0.5">
-              <div className="px-2 py-1 font-medium" style={{ color: 'var(--desk-text)' }}>▾ 00 Home</div>
-              <div className="pl-5 space-y-0.5">
+          {/* Focus Pomodoro Timer */}
+          <div className="p-3 rounded-2xl border space-y-2" style={{ backgroundColor: 'var(--desk-card-soft)', borderColor: 'var(--desk-border)' }}>
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-semibold flex items-center gap-1">
+                <span>🍅</span>
+                <span>{pomoMode === 'focus' ? '专注计时' : '短休恢复'}</span>
+              </span>
+              <div className="flex items-center gap-1 text-[11px]">
                 <button
                   type="button"
-                  onClick={() => handleNav(() => onSelectTab('overview'))}
-                  className="w-full text-left px-2.5 py-1.5 rounded-lg flex items-center justify-between transition cursor-pointer"
-                  style={
-                    activeTab === 'overview'
-                      ? { backgroundColor: 'var(--desk-accent-soft)', color: 'var(--desk-accent-strong)', fontWeight: 600 }
-                      : { color: 'var(--desk-muted)' }
-                  }
+                  onClick={() => switchPomo('focus')}
+                  className="px-1.5 py-0.5 rounded cursor-pointer"
+                  style={pomoMode === 'focus' ? { backgroundColor: 'var(--desk-accent-soft)', color: 'var(--desk-accent-strong)', fontWeight: 600 } : { color: 'var(--desk-muted)' }}
                 >
-                  <span>工作台</span>
-                  {activeTab === 'overview' && <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: 'var(--desk-accent)' }} />}
+                  25m
                 </button>
                 <button
                   type="button"
-                  onClick={() => handleNav(() => onSelectTab('goals'))}
-                  className="w-full text-left px-2.5 py-1.5 rounded-lg transition cursor-pointer"
-                  style={
-                    activeTab === 'goals'
-                      ? { backgroundColor: 'var(--desk-accent-soft)', color: 'var(--desk-accent-strong)', fontWeight: 600 }
-                      : { color: 'var(--desk-muted)' }
-                  }
+                  onClick={() => switchPomo('break')}
+                  className="px-1.5 py-0.5 rounded cursor-pointer"
+                  style={pomoMode === 'break' ? { backgroundColor: 'var(--desk-accent-soft)', color: 'var(--desk-accent-strong)', fontWeight: 600 } : { color: 'var(--desk-muted)' }}
                 >
-                  目标管理
+                  5m
                 </button>
               </div>
             </div>
-
-            {/* 01 Tasks */}
-            <button
-              type="button"
-              onClick={() => handleNav(() => onSelectTab('tasks'))}
-              className="w-full text-left px-2 py-1.5 rounded-lg flex items-center justify-between cursor-pointer hover:opacity-80"
-              style={
-                activeTab === 'tasks'
-                  ? { backgroundColor: 'var(--desk-accent-soft)', color: 'var(--desk-accent-strong)', fontWeight: 600 }
-                  : { color: 'var(--desk-text)' }
-              }
-            >
-              <span className="flex items-center gap-1.5"><CheckSquare className="w-3.5 h-3.5" /> 01 Tasks</span>
-              <span className="px-1.5 rounded" style={{ backgroundColor: 'var(--desk-neutral-bg)', color: 'var(--desk-muted)' }}>
-                {tasksCount}
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xl font-bold font-mono tabular-nums tracking-tight" style={{ color: pomoRunning ? 'var(--desk-accent-strong)' : 'var(--desk-text)' }}>
+                {pomoMM}:{pomoSS}
               </span>
-            </button>
-
-            {/* 02 Modules */}
-            <div className="space-y-0.5">
-              <div className="px-2 py-1 font-medium" style={{ color: 'var(--desk-text)' }}>▾ 02 Modules</div>
-              <div className="pl-5 grid grid-cols-2 gap-1 pr-1">
-                {[
-                  { id: 'research', label: '🔬 科研' },
-                  { id: 'reading', label: '📖 阅读' },
-                  { id: 'fitness', label: '🏃 健身' },
-                  { id: 'finance', label: '💰 理财' },
-                ].map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => handleNav(() => onSelectTab(m.id))}
-                    className="text-left px-2 py-1 rounded-lg transition cursor-pointer"
-                    style={
-                      activeTab === m.id
-                        ? { backgroundColor: 'var(--desk-accent-soft)', color: 'var(--desk-accent-strong)', fontWeight: 600 }
-                        : { color: 'var(--desk-muted)' }
-                    }
-                  >
-                    {m.label}
-                  </button>
-                ))}
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setPomoRunning((v) => !v)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-semibold cursor-pointer"
+                  style={{ backgroundColor: 'var(--desk-accent)', color: 'var(--desk-accent-fg)' }}
+                >
+                  {pomoRunning ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3 fill-current" />}
+                  <span>{pomoRunning ? '暂停' : '开始'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => switchPomo(pomoMode)}
+                  className="p-1.5 rounded-xl border cursor-pointer hover:opacity-80"
+                  style={{ borderColor: 'var(--desk-border)', backgroundColor: 'var(--desk-card)' }}
+                  title="重置计时器"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                </button>
               </div>
-            </div>
-
-            {/* 我的书库 (Bookshelf) */}
-            <div className="space-y-0.5">
-              <button
-                type="button"
-                onClick={() => handleNav(() => { onSelectBookStatus?.('all'); onSelectTab('bookshelf'); })}
-                className="w-full text-left px-2 py-1.5 rounded-lg flex items-center justify-between cursor-pointer hover:opacity-85"
-                style={
-                  activeTab === 'bookshelf'
-                    ? { backgroundColor: 'var(--desk-accent-soft)', color: 'var(--desk-accent-strong)', fontWeight: 600 }
-                    : { color: 'var(--desk-text)' }
-                }
-              >
-                <span className="flex items-center gap-1.5">
-                  <Library className="w-3.5 h-3.5" />
-                  <span>我的书库</span>
-                </span>
-                <span className="px-1.5 rounded font-medium" style={{ backgroundColor: 'var(--desk-accent-soft)', color: 'var(--desk-accent-strong)' }}>
-                  {booksCount}
-                </span>
-              </button>
-              <div className="pl-5 flex items-center gap-1 pr-1">
-                {[
-                  { id: 'reading', label: '在读' },
-                  { id: 'want', label: '想读' },
-                  { id: 'finished', label: '已读完' },
-                ].map((s) => (
-                  <button
-                    key={s.id}
-                    type="button"
-                    onClick={() => handleNav(() => { onSelectBookStatus?.(s.id); onSelectTab('bookshelf'); })}
-                    className="px-2 py-0.5 rounded-md cursor-pointer hover:opacity-80"
-                    style={{ color: 'var(--desk-muted)', backgroundColor: 'var(--desk-card-soft)' }}
-                  >
-                    {s.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* 在线课程 (Online Courses) */}
-            <button
-              type="button"
-              onClick={() => handleNav(() => onSelectTab('courses'))}
-              className="w-full text-left px-2 py-1.5 rounded-lg flex items-center justify-between cursor-pointer hover:opacity-85"
-              style={
-                activeTab === 'courses'
-                  ? { backgroundColor: 'var(--desk-accent-soft)', color: 'var(--desk-accent-strong)', fontWeight: 600 }
-                  : { color: 'var(--desk-text)' }
-              }
-            >
-              <span className="flex items-center gap-1.5">
-                <PlayCircle className="w-3.5 h-3.5" />
-                <span>在线课程</span>
-              </span>
-              <span className="px-1.5 rounded font-medium" style={{ backgroundColor: 'var(--desk-accent-soft)', color: 'var(--desk-accent-strong)' }}>
-                {coursesCount}
-              </span>
-            </button>
-
-            {/* 03 Knowledge Base */}
-            <div className="space-y-0.5">
-              <button
-                type="button"
-                onClick={() => handleNav(() => onSelectTab('knowledge'))}
-                className="w-full text-left px-2 py-1.5 rounded-lg flex items-center justify-between cursor-pointer hover:opacity-85"
-                style={
-                  activeTab === 'knowledge'
-                    ? { backgroundColor: 'var(--desk-accent-soft)', color: 'var(--desk-accent-strong)', fontWeight: 600 }
-                    : { color: 'var(--desk-text)' }
-                }
-              >
-                <span>▾ 03 我的知识库</span>
-                <span className="px-1.5 rounded" style={{ backgroundColor: 'var(--desk-neutral-bg)', color: 'var(--desk-muted)' }}>
-                  {notesCount}
-                </span>
-              </button>
-              <div className="pl-6 space-y-0.5" style={{ color: 'var(--desk-muted)' }}>
-                {folders.map((folder) => (
-                  <button
-                    key={folder}
-                    type="button"
-                    onClick={() => handleNav(() => { onSelectFolder(folder); onSelectTab('knowledge'); })}
-                    className="w-full text-left px-2 py-1 rounded-lg hover:opacity-80 cursor-pointer truncate"
-                  >
-                    📄 {folder}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* 04 File Vault */}
-            <button
-              type="button"
-              onClick={() => handleNav(() => onSelectTab('files'))}
-              className="w-full text-left px-2 py-1.5 rounded-lg flex items-center justify-between cursor-pointer hover:opacity-85"
-              style={
-                activeTab === 'files'
-                  ? { backgroundColor: 'var(--desk-accent-soft)', color: 'var(--desk-accent-strong)', fontWeight: 600 }
-                  : { color: 'var(--desk-text)' }
-              }
-            >
-              <span>📎 04 文件资料库</span>
-              <span className="px-1.5 rounded font-medium" style={{ backgroundColor: 'var(--desk-accent-soft)', color: 'var(--desk-accent-strong)' }}>
-                {filesCount}
-              </span>
-            </button>
-
-            {/* 99 System */}
-            <button
-              type="button"
-              onClick={() => handleNav(() => onOpenSettings('backup'))}
-              className="w-full text-left px-2 py-1.5 rounded-lg cursor-pointer hover:opacity-80"
-              style={{ color: 'var(--desk-muted)' }}
-            >
-              ▸ 99 System / 备份与设置
-            </button>
-          </div>
-        </div>
-
-        {/* Local Storage & Backup Health Card */}
-        <div className="desk-card rounded-2xl p-3 space-y-2 shrink-0">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full" style={{ backgroundColor: 'var(--desk-accent)' }} />
-              本地数据保险箱
-            </span>
-            <span className="text-xs font-medium" style={{ color: 'var(--desk-accent-strong)' }}>SQLite + 原文件</span>
-          </div>
-
-          <div className="text-xs space-y-1" style={{ color: 'var(--desk-muted)' }}>
-            <div className="flex justify-between gap-2">
-              <span className="shrink-0">本地占用</span>
-              <span className="tabular-nums font-medium" style={{ color: 'var(--desk-text)' }}>
-                {formatBytes(storageStats?.totalBytes || 0)}
-              </span>
-            </div>
-            <div className="flex justify-between gap-2">
-              <span className="shrink-0">历史快照</span>
-              <span className="tabular-nums" style={{ color: 'var(--desk-text)' }}>
-                {storageStats?.snapshots?.length || 0} 份
-              </span>
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={onBackup}
-              disabled={backingUp}
-              className="flex-1 py-1.5 rounded-xl text-xs font-medium border transition cursor-pointer hover:opacity-90 disabled:opacity-60"
-              style={{ backgroundColor: 'var(--desk-accent-soft)', borderColor: 'var(--desk-border-strong)', color: 'var(--desk-accent-strong)' }}
-            >
-              {backingUp ? '正在快照...' : '立即快照备份'}
-            </button>
-            {window.mossDesktop?.isDesktop && (
+          {/* Today's Tasks Quick Glance */}
+          <div className="p-3 rounded-2xl border space-y-2 text-xs" style={{ backgroundColor: 'var(--desk-card-soft)', borderColor: 'var(--desk-border)' }}>
+            <div className="flex items-center justify-between">
+              <span className="font-semibold flex items-center gap-1.5">
+                <CheckSquare className="w-3.5 h-3.5" style={{ color: 'var(--desk-accent-strong)' }} />
+                <span>今日待办速览</span>
+              </span>
               <button
                 type="button"
-                onClick={() => window.mossDesktop.openPath(storageStats?.dataDir)}
-                className="px-2.5 py-1.5 rounded-xl text-xs border transition cursor-pointer hover:opacity-85 shrink-0"
-                style={{ backgroundColor: 'var(--desk-card-soft)', borderColor: 'var(--desk-border)', color: 'var(--desk-text)' }}
-                title="在 Windows 资源管理器中打开本地数据目录"
+                onClick={() => handleNav(() => onSelectTab('tasks'))}
+                className="text-[11px] cursor-pointer hover:underline"
+                style={{ color: 'var(--desk-accent-strong)' }}
               >
-                📂
+                全部 ({tasksCount}) →
               </button>
+            </div>
+            {todayTasks.length === 0 ? (
+              <div className="py-2 text-center text-[11px]" style={{ color: 'var(--desk-muted)' }}>
+                今日暂无待办，保持好节奏 ✨
+              </div>
+            ) : (
+              <div className="space-y-1.5">
+                {todayTasks.slice(0, 5).map((task) => {
+                  const isDone = task.done === 1;
+                  return (
+                    <button
+                      key={task.id}
+                      type="button"
+                      onClick={() => onToggleTask?.(task)}
+                      className="w-full text-left flex items-start gap-2 px-2 py-1.5 rounded-xl transition cursor-pointer hover:opacity-90"
+                      style={{ backgroundColor: 'var(--desk-card)' }}
+                    >
+                      <span
+                        className="mt-0.5 w-3.5 h-3.5 rounded border flex items-center justify-center shrink-0 text-[9px]"
+                        style={{
+                          borderColor: isDone ? 'var(--desk-accent)' : 'var(--desk-border-strong)',
+                          backgroundColor: isDone ? 'var(--desk-accent)' : 'transparent',
+                          color: isDone ? 'var(--desk-accent-fg)' : 'transparent',
+                        }}
+                      >
+                        ✓
+                      </span>
+                      <span className={`text-[11px] leading-snug line-clamp-2 ${isDone ? 'line-through opacity-55' : ''}`}>
+                        {task.title}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             )}
           </div>
+        </div>
+        {/* Custom Deadlines Countdown Card (fills remaining sidebar space) */}
+        <div className="desk-card rounded-2xl p-3 space-y-2 flex-1 min-h-[140px] flex flex-col">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold flex items-center gap-1.5">
+              <Clock className="w-3.5 h-3.5" style={{ color: 'var(--desk-accent-strong)' }} />
+              <span>重要截止日期</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setDlOpen((v) => !v)}
+              className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-lg text-[11px] font-medium cursor-pointer transition hover:opacity-85"
+              style={{ backgroundColor: 'var(--desk-accent-soft)', color: 'var(--desk-accent-strong)' }}
+            >
+              <Plus className="w-3 h-3" /> {dlOpen ? '收起' : '添加'}
+            </button>
+          </div>
+
+          {dlOpen && (
+            <form onSubmit={handleAddDeadline} className="p-2 rounded-xl border space-y-1.5 text-xs" style={{ backgroundColor: 'var(--desk-card-soft)', borderColor: 'var(--desk-border)' }}>
+              <input
+                type="text"
+                required
+                value={dlTitle}
+                onChange={(e) => setDlTitle(e.target.value)}
+                placeholder="事项名称（如 雅思考试 / 论文截稿）"
+                className="w-full px-2 py-1 rounded-lg border outline-none text-[11px]"
+                style={{ backgroundColor: 'var(--desk-card)', borderColor: 'var(--desk-border)' }}
+              />
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="date"
+                  required
+                  value={dlDate}
+                  onChange={(e) => setDlDate(e.target.value)}
+                  className="flex-1 px-2 py-1 rounded-lg border outline-none text-[11px]"
+                  style={{ backgroundColor: 'var(--desk-card)', borderColor: 'var(--desk-border)' }}
+                />
+                <button
+                  type="submit"
+                  className="px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer"
+                  style={{ backgroundColor: 'var(--desk-accent)', color: 'var(--desk-accent-fg)' }}
+                >
+                  保存
+                </button>
+              </div>
+            </form>
+          )}
+
+          {deadlines.length === 0 ? (
+            <div className="flex-1 flex items-center justify-center text-[11px] text-center" style={{ color: 'var(--desk-muted)' }}>
+              点右上角「添加」设置事项截止年月日
+            </div>
+          ) : (
+            <div className="space-y-1.5 flex-1 overflow-y-auto desk-scrollbar pr-0.5">
+              {deadlines.map((d) => {
+                const left = getDaysLeft(d.date);
+                const urgent = left !== null && left >= 0 && left <= 7;
+                const passed = left !== null && left < 0;
+                return (
+                  <div
+                    key={d.id}
+                    className="group flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl border text-xs"
+                    style={{ backgroundColor: 'var(--desk-card-soft)', borderColor: 'var(--desk-border)' }}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="font-medium truncate text-[11px]">{d.title}</div>
+                      <div className="text-[10px] tabular-nums" style={{ color: 'var(--desk-muted)' }}>{d.date}</div>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <span
+                        className="px-1.5 py-0.5 rounded-md text-[10px] font-bold tabular-nums"
+                        style={
+                          passed
+                            ? { backgroundColor: '#fdecec', color: '#b84242' }
+                            : urgent
+                              ? { backgroundColor: '#fef3c7', color: '#b45309' }
+                              : { backgroundColor: 'var(--desk-accent-soft)', color: 'var(--desk-accent-strong)' }
+                        }
+                      >
+                        {left === 0 ? '今天' : left > 0 ? `还有 ${left} 天` : `已过 ${Math.abs(left)} 天`}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveDeadline(d.id)}
+                        className="opacity-0 group-hover:opacity-100 p-0.5 rounded cursor-pointer hover:text-red-600 transition"
+                        title="删除"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       </aside>
     </div>

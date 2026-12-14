@@ -138,6 +138,233 @@ html, body, #root {
   border: 1px solid var(--desk-border);
 }
 
+/* =========================================================
+   Skin 4: 液态玻璃 (Aurora Liquid Glass)
+   ========================================================= */
+.desk-app[data-theme="aurora"] {
+  --desk-bg: #eef2ff;
+  --desk-sidebar: rgba(255, 255, 255, 0.42);
+  --desk-rail: rgba(255, 255, 255, 0.56);
+  --desk-card: rgba(255, 255, 255, 0.62);
+  --desk-card-soft: rgba(255, 255, 255, 0.46);
+  --desk-glass: rgba(255, 255, 255, 0.68);
+  --desk-border: rgba(255, 255, 255, 0.72);
+  --desk-border-strong: rgba(129, 140, 248, 0.55);
+  --desk-text: #1e1b4b;
+  --desk-muted: #5b5f87;
+  --desk-accent: #6366f1;
+  --desk-accent-strong: #4338ca;
+  --desk-accent-soft: rgba(99, 102, 241, 0.14);
+  --desk-accent-fg: #ffffff;
+  --desk-amber-bg: rgba(254, 243, 199, 0.72);
+  --desk-amber-border: rgba(245, 158, 11, 0.45);
+  --desk-amber-text: #92400e;
+  --desk-green-bg: rgba(209, 250, 229, 0.72);
+  --desk-green-border: rgba(16, 185, 129, 0.4);
+  --desk-green-text: #065f46;
+  --desk-danger-bg: rgba(254, 226, 226, 0.78);
+  --desk-danger-text: #b91c1c;
+  --desk-neutral-bg: rgba(255, 255, 255, 0.52);
+  --desk-heat-0: rgba(255, 255, 255, 0.45);
+  --desk-heat-1: #c7d2fe;
+  --desk-heat-2: #a5b4fc;
+  --desk-heat-3: #818cf8;
+  --desk-heat-4: #4f46e5;
+  --desk-banner-sky: rgba(224, 231, 255, 0.75);
+  --desk-banner-hill1: rgba(199, 210, 254, 0.72);
+  --desk-banner-hill2: rgba(165, 180, 252, 0.65);
+  --desk-banner-hill3: rgba(129, 140, 248, 0.58);
+  --desk-card-shadow: 0 8px 32px rgba(79, 70, 229, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  background-image:
+    radial-gradient(at 12% 15%, rgba(167, 243, 208, 0.55) 0px, transparent 48%),
+    radial-gradient(at 88% 12%, rgba(196, 181, 253, 0.6) 0px, transparent 50%),
+    radial-gradient(at 75% 88%, rgba(147, 197, 253, 0.5) 0px, transparent 52%);
+}
+.desk-app[data-theme="aurora"] .desk-card,
+.desk-app[data-theme="aurora"] aside,
+.desk-app[data-theme="aurora"] nav,
+.desk-app[data-theme="aurora"] header {
+  backdrop-filter: blur(22px) saturate(180%);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+}
+.desk-app[data-theme="aurora"] .desk-card {
+  border-radius: 26px !important;
+  border: 1px solid rgba(255, 255, 255, 0.85) !important;
+}
+.desk-app[data-theme="aurora"] button,
+.desk-app[data-theme="aurora"] input,
+.desk-app[data-theme="aurora"] select {
+  border-radius: 9999px !important;
+}
+.desk-app[data-theme="aurora"] {
+  background-image:
+    radial-gradient(at 10% 10%, rgba(110, 231, 183, 0.52) 0px, transparent 45%),
+    radial-gradient(at 90% 12%, rgba(192, 132, 252, 0.55) 0px, transparent 48%),
+    radial-gradient(at 55% 88%, rgba(96, 165, 250, 0.52) 0px, transparent 52%);
+}
+
+/* =========================================================
+   Skin 5: 复古手账 (Neo-Brutalism Comic Zine)
+   ========================================================= */
+.desk-app[data-theme="retro"] {
+  --desk-bg: #fff8e7;
+  --desk-sidebar: #fef0c7;
+  --desk-rail: #fde047;
+  --desk-card: #ffffff;
+  --desk-card-soft: #fffbeb;
+  --desk-glass: rgba(255, 251, 235, 0.98);
+  --desk-border: #111111;
+  --desk-border-strong: #111111;
+  --desk-text: #111111;
+  --desk-muted: #4b4438;
+  --desk-accent: #fb923c;
+  --desk-accent-strong: #c2410c;
+  --desk-accent-soft: #fde047;
+  --desk-accent-fg: #111111;
+  --desk-amber-bg: #fde047;
+  --desk-amber-border: #111111;
+  --desk-amber-text: #111111;
+  --desk-green-bg: #86efac;
+  --desk-green-border: #111111;
+  --desk-green-text: #111111;
+  --desk-danger-bg: #fca5a5;
+  --desk-danger-text: #111111;
+  --desk-neutral-bg: #f3e8ce;
+  --desk-heat-0: #f3e8ce;
+  --desk-heat-1: #fde047;
+  --desk-heat-2: #fbbf24;
+  --desk-heat-3: #fb923c;
+  --desk-heat-4: #ea580c;
+  --desk-banner-sky: #fef08a;
+  --desk-banner-hill1: #fde047;
+  --desk-banner-hill2: #fb923c;
+  --desk-banner-hill3: #f97316;
+  --desk-card-shadow: 4px 4px 0px #111111;
+  background-image:
+    linear-gradient(to right, rgba(17, 17, 17, 0.06) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(17, 17, 17, 0.06) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+.desk-app[data-theme="retro"] * {
+  border-radius: 0px !important;
+}
+.desk-app[data-theme="retro"] .desk-card {
+  border: 2.5px solid #111111 !important;
+  box-shadow: 4px 4px 0px #111111 !important;
+}
+.desk-app[data-theme="retro"] button {
+  font-weight: 700;
+}
+.desk-app[data-theme="retro"] header,
+.desk-app[data-theme="retro"] aside,
+.desk-app[data-theme="retro"] nav {
+  border-width: 2px !important;
+  border-color: #111111 !important;
+}
+
+/* =========================================================
+   Skin 6: 赛博终端 (Cyber HUD Terminal)
+   ========================================================= */
+.desk-app[data-theme="cyber"] {
+  --desk-bg: #04070e;
+  --desk-sidebar: #070d1a;
+  --desk-rail: #03050a;
+  --desk-card: #0a1222;
+  --desk-card-soft: #0f192e;
+  --desk-glass: rgba(10, 18, 34, 0.92);
+  --desk-border: rgba(34, 211, 238, 0.28);
+  --desk-border-strong: #22d3ee;
+  --desk-text: #dff6ff;
+  --desk-muted: #6996b8;
+  --desk-accent: #06b6d4;
+  --desk-accent-strong: #22d3ee;
+  --desk-accent-soft: rgba(34, 211, 238, 0.14);
+  --desk-accent-fg: #03131d;
+  --desk-amber-bg: rgba(244, 63, 94, 0.14);
+  --desk-amber-border: rgba(244, 63, 94, 0.45);
+  --desk-amber-text: #fb7185;
+  --desk-green-bg: rgba(16, 185, 129, 0.14);
+  --desk-green-border: rgba(52, 211, 153, 0.45);
+  --desk-green-text: #34d399;
+  --desk-danger-bg: rgba(244, 63, 94, 0.22);
+  --desk-danger-text: #fda4af;
+  --desk-neutral-bg: #0e182d;
+  --desk-heat-0: #0e182d;
+  --desk-heat-1: #164e63;
+  --desk-heat-2: #0e7490;
+  --desk-heat-3: #06b6d4;
+  --desk-heat-4: #22d3ee;
+  --desk-banner-sky: #071022;
+  --desk-banner-hill1: #0b1b36;
+  --desk-banner-hill2: #112a4f;
+  --desk-banner-hill3: #164e63;
+  --desk-card-shadow: 0 0 20px rgba(34, 211, 238, 0.08);
+  font-family: "JetBrains Mono", "Cascadia Mono", Consolas, "Microsoft YaHei", monospace;
+  letter-spacing: 0.015em;
+  background-image:
+    repeating-linear-gradient(0deg, rgba(34, 211, 238, 0.03) 0px, rgba(34, 211, 238, 0.03) 1px, transparent 1px, transparent 4px),
+    radial-gradient(rgba(34, 211, 238, 0.14) 1px, transparent 1px);
+  background-size: 100% 4px, 22px 22px;
+}
+.desk-app[data-theme="cyber"] * {
+  border-radius: 2px !important;
+}
+.desk-app[data-theme="cyber"] .desk-card {
+  border: 1px solid rgba(34, 211, 238, 0.32) !important;
+  border-top: 2px solid #22d3ee !important;
+  clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 0 100%);
+}
+
+/* =========================================================
+   Skin 7: 典雅书卷 (Editorial Ink — Minimalist Serif & No Boxes)
+   ========================================================= */
+.desk-app[data-theme="ink"] {
+  --desk-bg: #f8f4ec;
+  --desk-sidebar: #f3ede1;
+  --desk-rail: #ebe3d3;
+  --desk-card: transparent;
+  --desk-card-soft: rgba(184, 59, 50, 0.035);
+  --desk-glass: rgba(248, 244, 236, 0.94);
+  --desk-border: #d5cab7;
+  --desk-border-strong: #b83b32;
+  --desk-text: #1f1a15;
+  --desk-muted: #6c6154;
+  --desk-accent: #b83b32;
+  --desk-accent-strong: #8f261f;
+  --desk-accent-soft: rgba(184, 59, 50, 0.1);
+  --desk-accent-fg: #fdfaf5;
+  --desk-amber-bg: rgba(180, 120, 40, 0.1);
+  --desk-amber-border: #d4b88c;
+  --desk-amber-text: #7c5115;
+  --desk-green-bg: rgba(52, 84, 48, 0.09);
+  --desk-green-border: #b8cab4;
+  --desk-green-text: #2e4d2a;
+  --desk-danger-bg: rgba(184, 59, 50, 0.12);
+  --desk-danger-text: #8f261f;
+  --desk-neutral-bg: #ece4d6;
+  --desk-heat-0: #ebe3d5;
+  --desk-heat-1: #ebd0cd;
+  --desk-heat-2: #dcaba6;
+  --desk-heat-3: #c8746d;
+  --desk-heat-4: #b83b32;
+  --desk-banner-sky: #f3ece0;
+  --desk-banner-hill1: #e6dccb;
+  --desk-banner-hill2: #d8cbb6;
+  --desk-banner-hill3: #c4b196;
+  --desk-card-shadow: none;
+  font-family: Georgia, "Noto Serif SC", "Songti SC", "SimSun", serif;
+}
+.desk-app[data-theme="ink"] * {
+  border-radius: 2px !important;
+}
+.desk-app[data-theme="ink"] .desk-card {
+  background-color: transparent !important;
+  border: none !important;
+  border-top: 1px solid #cbbfa9 !important;
+  border-bottom: 1px solid #cbbfa9 !important;
+  box-shadow: none !important;
+}
+
 .desk-scrollbar::-webkit-scrollbar {
   width: 6px;
   height: 6px;

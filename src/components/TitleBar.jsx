@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { Menu, Search, Sparkles, ShieldCheck, Settings, Palette, Minus, Square, Copy, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Menu, Search, Sparkles, ShieldCheck, Settings, Palette, ChevronDown, Check, Minus, Square, Copy, X } from 'lucide-react';
 import { THEMES } from '../constants.js';
 
 export default function TitleBar({
@@ -19,6 +19,18 @@ export default function TitleBar({
   const desktop = typeof window !== 'undefined' ? window.mossDesktop : null;
   const isDesktop = Boolean(desktop?.isDesktop);
   const [maximized, setMaximized] = useState(false);
+  const [themeOpen, setThemeOpen] = useState(false);
+  const themeRef = useRef(null);
+
+  useEffect(() => {
+    if (!themeOpen) return undefined;
+    const onDown = (e) => {
+      if (themeRef.current && !themeRef.current.contains(e.target)) setThemeOpen(false);
+    };
+    window.addEventListener('mousedown', onDown);
+    return () => window.removeEventListener('mousedown', onDown);
+  }, [themeOpen]);
+  const activeTheme = THEMES.find((t) => t.id === theme) || THEMES[0];
 
   useEffect(() => {
     if (!isDesktop) return undefined;
@@ -78,46 +90,51 @@ export default function TitleBar({
         </kbd>
       </button>
 
-      {/* Right: Backup Pill, Theme Switcher, AI Pill, Settings, Native Window Controls */}
+      {/* Right: Theme Switcher, AI Pill, Snapshot Icon, Settings Icon, Native Window Controls */}
       <div className="app-no-drag flex items-center gap-1.5 sm:gap-2 shrink-0">
-        <button
-          type="button"
-          onClick={onBackup}
-          disabled={backingUp}
-          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs cursor-pointer transition hover:opacity-85 disabled:opacity-60"
-          style={{ backgroundColor: 'var(--desk-card)', borderColor: 'var(--desk-border)', color: 'var(--desk-text)' }}
-          title="点击立即创建本地 SQLite + JSON 快照备份"
-        >
-          <span className="w-2 h-2 rounded-full pulse-dot shrink-0" style={{ backgroundColor: 'var(--desk-accent)' }} />
-          <ShieldCheck className="w-3.5 h-3.5 sm:hidden" />
-          <span className="hidden xl:inline">{backupText}</span>
-        </button>
 
-        {/* Theme Switcher */}
-        <div
-          className="hidden sm:inline-flex items-center p-0.5 rounded-xl border gap-0.5"
-          style={{ backgroundColor: 'var(--desk-card)', borderColor: 'var(--desk-border)' }}
-          title="切换主题"
-        >
-          <Palette className="w-3.5 h-3.5 mx-1.5" style={{ color: 'var(--desk-muted)' }} />
-          {THEMES.map((t) => {
-            const active = theme === t.id;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => onChangeTheme(t.id)}
-                className="px-2 py-0.5 rounded-lg text-xs cursor-pointer transition"
-                style={{
-                  backgroundColor: active ? 'var(--desk-accent-soft)' : 'transparent',
-                  color: active ? 'var(--desk-accent-strong)' : 'var(--desk-muted)',
-                  fontWeight: active ? 600 : 400,
-                }}
-              >
-                {t.label}
-              </button>
-            );
-          })}
+        {/* Theme Switcher Popover (7 Distinct Skins) */}
+        <div ref={themeRef} className="relative hidden sm:block">
+          <button
+            type="button"
+            onClick={() => setThemeOpen((v) => !v)}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border text-xs cursor-pointer transition hover:opacity-85"
+            style={{ backgroundColor: 'var(--desk-card)', borderColor: 'var(--desk-border)', color: 'var(--desk-text)' }}
+            title="切换界面皮肤"
+          >
+            <Palette className="w-3.5 h-3.5" style={{ color: 'var(--desk-accent-strong)' }} />
+            <span className="font-medium">{activeTheme.label}</span>
+            <ChevronDown className="w-3 h-3 opacity-60" />
+          </button>
+
+          {themeOpen && (
+            <div
+              className="absolute right-0 mt-1.5 w-56 rounded-2xl border p-1.5 shadow-xl z-50 space-y-0.5"
+              style={{ backgroundColor: 'var(--desk-card)', borderColor: 'var(--desk-border-strong)' }}
+            >
+              {THEMES.map((t) => {
+                const active = theme === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => { onChangeTheme(t.id); setThemeOpen(false); }}
+                    className="w-full text-left px-2.5 py-1.5 rounded-xl flex items-center justify-between gap-2 text-xs cursor-pointer transition"
+                    style={active ? { backgroundColor: 'var(--desk-accent-soft)', color: 'var(--desk-accent-strong)', fontWeight: 600 } : { color: 'var(--desk-text)' }}
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="w-2.5 h-2.5 rounded-full shrink-0 border border-black/15" style={{ backgroundColor: t.dot }} />
+                      <div className="min-w-0">
+                        <div className="truncate">{t.label}</div>
+                        <div className="text-[10px] opacity-65 truncate">{t.desc}</div>
+                      </div>
+                    </div>
+                    {active && <Check className="w-3.5 h-3.5 shrink-0" />}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {/* AI Status / Open Assistant */}
@@ -136,6 +153,17 @@ export default function TitleBar({
           <span className="hidden sm:inline max-w-[130px] truncate">
             {aiConfigured ? `AI · ${aiModel || '已就绪'}` : 'AI 未配置'}
           </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onOpenSettings('backup')}
+          className="w-7 h-7 rounded-lg border flex items-center justify-center cursor-pointer transition hover:opacity-80 relative"
+          style={{ backgroundColor: 'var(--desk-card)', borderColor: 'var(--desk-border)', color: 'var(--desk-text)' }}
+          title={`本地文件快照与备份（${backupText}）`}
+        >
+          <ShieldCheck className="w-3.5 h-3.5" />
+          <span className="w-1.5 h-1.5 rounded-full absolute top-1 right-1" style={{ backgroundColor: 'var(--desk-accent)' }} />
         </button>
 
         <button
