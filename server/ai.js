@@ -1,6 +1,5 @@
 import { getSettingsMap, getTodayStr, getWeekBounds } from './db.js';
-import { resolveSafeDataPath } from './storage.js';
-import fs from 'node:fs';
+import { buildBookContextSliceAsync, extractFullTextForFile } from './bookText.js';
 
 export function isLocalEndpoint(baseUrl = '') {
   return /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?/i.test(String(baseUrl).trim());
@@ -109,7 +108,7 @@ export function buildWeeklyMetrics(db) {
   const rate = total === 0 ? 0 : Math.round((done / total) * 100);
   const p0Pending = weekTasks.filter((t) => t.priority === 'P0' && t.done === 0);
   const goals = db.prepare('SELECT * FROM goals ORDER BY id ASC').all();
-  const reading = db.prepare('SELECT * FROM reading ORDER BY id ASC LIMIT 1').get();
+  const reading = db.prepare('SELECT * FROM reading ORDER BY is_current DESC, updated_at DESC LIMIT 1').get();
 
   const byModule = {};
   for (const t of weekTasks) {
@@ -271,19 +270,12 @@ export async function summarizeFileWithAi(db, dataDir, fileId) {
   const file = db.prepare('SELECT * FROM files WHERE id = ?').get(fileId);
   if (!file) throw new Error('文件不存在');
 
-  let content = (file.extracted_text || '').trim();
-  if (!content && file.category === 'text') {
-    try {
-      const abs = resolveSafeDataPath(dataDir, file.rel_path);
-      content = fs.readFileSync(abs, 'utf8').slice(0, 16000);
-    } catch {
-      content = '';
-    }
-  }
+  const extracted = await extractFullTextForFile(db, dataDir, file);
+  const content = (extracted.text || file.extracted_text || '').trim();
 
   const userPrompt = content
-    ? `文件名：${file.original_name}（分类：${file.module}）\n以下是该文件的文本内容片段：\n\n${content.slice(0, 12000)}\n\n请用中文提炼 3-4 条结构化核心要点，并给出 1 条可落地的后续行动建议。`
-    : `文件名：${file.original_name}（类型：${file.category}，所属模块：${file.module}，大小：${file.size_bytes} 字节）。当前该二进制文件尚未录入可解析纯文本。请说明无法直接读取二进制正文，并基于文件名与所属模块建议用户如何快速记录关键摘录以供后续 AI 问答使用（简短 2-3 句）。`;
+    ? `文件名：${file.original_name}（分类：${file.module}，提取字数：${content.length}）\n以下是该文件的正文片段：\n\n${content.slice(0, 12000)}\n\n请用中文提炼 3-4 条结构化核心要点，并给出 1 条可落地的后续行动建议。`
+    : `文件名：${file.original_name}（类型：${file.category}，所属模块：${file.module}，大小：${file.size_bytes} 字节）。当前未能从该文件自动提取到纯文本（可能是扫描版图片 PDF 或不支持的二进制格式）。请简短说明，并建议用户如何在右侧摘录框补充关键内容。`;
 
   const summary = await callChatCompletions({
     baseUrl: settings.ai_base_url,
@@ -301,7 +293,7 @@ export async function summarizeFileWithAi(db, dataDir, fileId) {
   return db.prepare('SELECT * FROM files WHERE id = ?').get(fileId);
 }
 
-export async function chatWithAi(db, userMessage, history = []) {
+export async function chatWithAi(db, dataDir, userMessage, history = []) {
   const settings = getSettingsMap(db);
   if (!isAiConfigured(settings)) {
     const err = new Error('尚未配置 AI API Key。请先点击右上角「设置」配置你的模型接口（支持 DeepSeek、通义千问、Kimi、Gemini 或本地 Ollama）。');
@@ -313,12 +305,27 @@ export async function chatWithAi(db, userMessage, history = []) {
   const recentFiles = db.prepare('SELECT original_name, module, ai_summary FROM files ORDER BY id DESC LIMIT 6').all();
   const recentNotes = db.prepare('SELECT folder, title, substr(content, 1, 200) AS snippet FROM notes ORDER BY updated_at DESC LIMIT 5').all();
 
+  let currentBookExcerpt = '';
+  if (metrics.reading?.file_id && dataDir) {
+    try {
+      const bookFile = db.prepare('SELECT * FROM files WHERE id = ?').get(metrics.reading.file_id);
+      const ext = await extractFullTextForFile(db, dataDir, bookFile);
+      if (ext.text) {
+        const start = Math.max(0, Math.floor(ext.text.length * (metrics.reading.last_scroll_ratio || 0)) - 400);
+        currentBookExcerpt = ext.text.slice(start, start + 2200);
+      }
+    } catch {
+      currentBookExcerpt = '';
+    }
+  }
+
   const workspaceContext = [
     `今天是 ${metrics.today}，本周范围 ${metrics.start} ~ ${metrics.end}。`,
     `本周任务完成情况：${metrics.done}/${metrics.total}（${metrics.rate}%）。`,
     `当前任务列表：\n${metrics.weekTasks.slice(0, 15).map((t) => `- [${t.done ? '✓' : ' '}] (${t.priority}/${t.module}/${t.due_date}) ${t.title}`).join('\n') || '暂无'}`,
     `方向目标：\n${metrics.goals.map((g) => `- ${g.module_name}：周目标「${g.week_goal}」(${g.week_pct}%)，阶段目标「${g.stage_goal}」(${g.stage_pct}%)`).join('\n')}`,
-    metrics.reading ? `当前阅读：《${metrics.reading.title}》进度 ${metrics.reading.progress}%` : '',
+    metrics.reading ? `当前正在阅读：《${metrics.reading.title}》（${metrics.reading.author || '未知作者'}）进度 ${metrics.reading.progress}%` : '',
+    currentBookExcerpt ? `当前正在阅读书籍的附近正文片段：\n${currentBookExcerpt}` : '',
     recentFiles.length ? `本地资料库最近文件：\n${recentFiles.map((f) => `- ${f.original_name} (${f.module})${f.ai_summary ? '：' + f.ai_summary.slice(0, 120) : ''}`).join('\n')}` : '',
     recentNotes.length ? `知识库最近笔记：\n${recentNotes.map((n) => `- [${n.folder}] ${n.title}`).join('\n')}` : '',
   ].filter(Boolean).join('\n\n');
@@ -347,4 +354,288 @@ export async function chatWithAi(db, userMessage, history = []) {
   });
 
   return { reply, model: settings.ai_model || 'AI' };
+}
+
+export async function chatWithBookAi(db, dataDir, bookId, payload = {}) {
+  const settings = getSettingsMap(db);
+  if (!isAiConfigured(settings)) {
+    const err = new Error('尚未配置 AI 接口和 API Key。点击下方按钮去「设置 → AI 接口配置」填好 Key（或连本机 Ollama）即可边读边问。');
+    err.needsConfig = true;
+    throw err;
+  }
+
+  const book = db.prepare('SELECT * FROM reading WHERE id = ?').get(bookId);
+  if (!book) throw new Error('书籍不存在');
+
+  const question = String(payload.message || '').trim();
+  if (!question) throw new Error('请输入你想问 AI 的问题');
+
+  const selectedQuote = String(payload.quote || '').trim();
+  const imageData = typeof payload.image_data === 'string' && payload.image_data.startsWith('data:image/')
+    ? payload.image_data.slice(0, 4 * 1024 * 1024)
+    : '';
+  const scrollRatio = payload.scroll_ratio !== undefined ? Number(payload.scroll_ratio) : (book.last_scroll_ratio || 0);
+  const progress = payload.progress !== undefined ? Math.round(Number(payload.progress)) : Math.round(scrollRatio * 100);
+  const headingTitle = String(payload.heading_title || '').trim();
+
+  const file = book.file_id ? db.prepare('SELECT * FROM files WHERE id = ?').get(book.file_id) : null;
+  const extracted = await extractFullTextForFile(db, dataDir, file);
+  const bookNotes = db.prepare('SELECT * FROM book_notes WHERE book_id = ? ORDER BY created_at DESC LIMIT 6').all(bookId);
+  const historyRows = db.prepare('SELECT role, content FROM book_ai_messages WHERE book_id = ? ORDER BY id DESC LIMIT 10').all(bookId).reverse();
+
+  const { contextText, citations, meta } = await buildBookContextSliceAsync({
+    book,
+    fileId: book.file_id,
+    dataDir,
+    aiSettings: settings,
+    fullText: extracted.text,
+    scrollRatio,
+    selectedQuote,
+    question,
+    headingTitle,
+    bookNotes,
+  });
+
+  const userTextForModel = selectedQuote
+    ? `针对书中这段内容：\n「${selectedQuote.slice(0, 600)}」\n\n我的问题是：${question}`
+    : question;
+
+  const userMessageForModel = imageData
+    ? {
+        role: 'user',
+        content: [
+          {
+            type: 'text',
+            text: `${userTextForModel}\n（附带了用户从书页直接框选截取的公式/图表原图，请结合图片细节准确解答；如果包含数学公式，请给出标准 LaTeX 格式）`,
+          },
+          {
+            type: 'image_url',
+            image_url: { url: imageData },
+          },
+        ],
+      }
+    : { role: 'user', content: userTextForModel };
+
+  let reply;
+  try {
+    reply = await callChatCompletions({
+      baseUrl: settings.ai_base_url,
+      apiKey: settings.ai_api_key,
+      model: settings.ai_model,
+      messages: [
+        {
+          role: 'system',
+          content: [
+            '你是 MossDesk 内置的专属「AI 伴读导师」。用户正在一边阅读书籍一边向你提问。',
+            '要求：',
+            '1. 严格结合下面提供的书籍真实正文片段、用户划词内容、框选截图与当前阅读位置作答，不要编造书中未出现的情节或公式；如果提供的片段里确实不包含该细节，请坦诚说明并给出通用的背景解释。',
+            '2. 回答清晰、有启发、直接切中要点；涉及数学/物理/算法公式时，请使用标准 LaTeX 语法（行内 `$...$`，块级 `$$...$$`），客户端会自动渲染。',
+            '3. 当你引用下方带有 `[出处: ...]` 标记的书籍片段时，请在对应句子末尾附上 `[[📍 出处名]]`（例如 `[[📍 第 12 页 · 40%]]`），客户端会将其渲染成可一键跳转回原文的溯源锚点。',
+            '',
+            contextText,
+          ].join('\n'),
+        },
+        ...historyRows.map((h) => ({
+          role: h.role === 'user' ? 'user' : 'assistant',
+          content: String(h.content || '').slice(0, 1800),
+        })),
+        userMessageForModel,
+      ],
+      temperature: 0.45,
+      maxTokens: 1400,
+    });
+  } catch (err) {
+    if (imageData && /image|vision|multimodal|400|422|content/i.test(err.message || '')) {
+      throw new Error(`当前配置的模型（${settings.ai_model || '未知'}）可能不支持图片识图输入，请在右上角设置中切换支持多模态视觉的模型（如 GPT-4o / Gemini / Qwen-VL / Claude）。原始错误：${err.message}`);
+    }
+    throw err;
+  }
+
+  const nowIso = new Date().toISOString();
+  const modelName = settings.ai_model || 'AI';
+  const citationsJson = JSON.stringify(citations || []);
+
+  const uInfo = db.prepare(`
+    INSERT INTO book_ai_messages (book_id, role, content, quote, progress, model, image_data, citations_json, created_at)
+    VALUES (?, 'user', ?, ?, ?, '', ?, '', ?)
+  `).run(bookId, question, selectedQuote.slice(0, 800), progress, imageData, nowIso);
+
+  const aInfo = db.prepare(`
+    INSERT INTO book_ai_messages (book_id, role, content, quote, progress, model, image_data, citations_json, created_at)
+    VALUES (?, 'assistant', ?, '', ?, ?, '', ?, ?)
+  `).run(bookId, reply, progress, modelName, citationsJson, new Date().toISOString());
+
+  return {
+    userMessage: db.prepare('SELECT * FROM book_ai_messages WHERE id = ?').get(uInfo.lastInsertRowid),
+    aiMessage: db.prepare('SELECT * FROM book_ai_messages WHERE id = ?').get(aInfo.lastInsertRowid),
+    citations,
+    contextMeta: {
+      ...meta,
+      sourceKind: extracted.sourceKind,
+      pageCount: extracted.pageCount,
+      hasImage: Boolean(imageData),
+    },
+  };
+}
+
+/**
+ * Feature #14: Academic dictionary lookup (word/selection) & paragraph-level bilingual translation.
+ */
+export async function translateWithBookAi(db, bookId, payload = {}) {
+  const settings = getSettingsMap(db);
+  if (!isAiConfigured(settings)) {
+    const err = new Error('尚未配置 AI 接口，请先在右上角「设置」中配置 AI API Key 或本地 Ollama 后使用学术翻译与双语对照。');
+    err.needsConfig = true;
+    throw err;
+  }
+
+  const book = db.prepare('SELECT * FROM reading WHERE id = ?').get(bookId);
+  const bookTitle = book ? book.title : '当前文档';
+  const mode = payload.mode === 'paragraphs' ? 'paragraphs' : 'word';
+
+  if (mode === 'paragraphs') {
+    const paragraphs = Array.isArray(payload.paragraphs)
+      ? payload.paragraphs.map((p) => String(p || '').trim()).filter((p) => p.length > 0).slice(0, 14)
+      : [];
+    if (!paragraphs.length) throw new Error('没有可翻译的段落内容');
+
+    const numbered = paragraphs.map((p, i) => `[${i}] ${p.slice(0, 900)}`).join('\n\n');
+    const raw = await callChatCompletions({
+      baseUrl: settings.ai_base_url,
+      apiKey: settings.ai_api_key,
+      model: settings.ai_model,
+      messages: [
+        {
+          role: 'system',
+          content: `你是严谨的学术与文学双语翻译专家，正在协助用户阅读《${bookTitle}》。请将用户提供的每一段原文精准翻译成自然、专业的中文（若原文已是中文则翻译为地道英文），保留数学公式与专有名词。必须严格输出 JSON 数组，长度与输入段落一致：[{"idx":0,"translation":"..."}]`,
+        },
+        { role: 'user', content: numbered },
+      ],
+      temperature: 0.25,
+      maxTokens: 2200,
+    });
+
+    let pairs = [];
+    try {
+      const parsed = extractJsonFromText(raw);
+      if (Array.isArray(parsed)) {
+        pairs = paragraphs.map((orig, i) => {
+          const hit = parsed.find((x) => Number(x.idx) === i) || parsed[i];
+          return { orig, translated: String(hit?.translation || hit?.zh || '').trim() || '（该段翻译为空）' };
+        });
+      }
+    } catch {
+      pairs = paragraphs.map((orig, i) => ({ orig, translated: i === 0 ? raw : '' }));
+    }
+    return { mode: 'paragraphs', pairs, model: settings.ai_model || 'AI' };
+  }
+
+  // mode === 'word' (selection academic dictionary + contextual translation)
+  const text = String(payload.text || '').trim().slice(0, 1200);
+  if (!text) throw new Error('请先选中需要翻译或查词的文字');
+  const context = String(payload.context || '').trim().slice(0, 600);
+
+  const raw = await callChatCompletions({
+    baseUrl: settings.ai_base_url,
+    apiKey: settings.ai_api_key,
+    model: settings.ai_model,
+    messages: [
+      {
+        role: 'system',
+        content: `你是嵌入在《${bookTitle}》阅读器中的学术划词词典与翻译助手。如果是单词/术语，给出音标、专业领域释义和语境解释；如果是整句/段落，给出信达雅的中文翻译和关键词拆解。请严格输出 JSON：{"translation":"精准中文翻译/释义","phonetic":"音标或词性（可选，无则空串）","note":"结合本书学科语境的简明补充说明（40-90字）"}`,
+      },
+      {
+        role: 'user',
+        content: context ? `选中内容：${text}\n\n所在上下文：${context}` : `选中内容：${text}`,
+      },
+    ],
+    temperature: 0.25,
+    maxTokens: 500,
+  });
+
+  try {
+    const parsed = extractJsonFromText(raw);
+    return {
+      mode: 'word',
+      translation: String(parsed.translation || '').trim() || raw,
+      phonetic: String(parsed.phonetic || '').trim(),
+      note: String(parsed.note || '').trim(),
+      model: settings.ai_model || 'AI',
+    };
+  } catch {
+    return { mode: 'word', translation: raw, phonetic: '', note: '', model: settings.ai_model || 'AI' };
+  }
+}
+
+/**
+ * Feature #19: One-click Chapter Summary Card / Mind Map / Entity Relation Graph (Mermaid).
+ */
+export async function generateBookStudyCard(db, dataDir, bookId, payload = {}) {
+  const settings = getSettingsMap(db);
+  if (!isAiConfigured(settings)) {
+    const err = new Error('尚未配置 AI 接口，请先在右上角「设置」中配置 AI API Key 或本地 Ollama 后生成章节速览与思维导图。');
+    err.needsConfig = true;
+    throw err;
+  }
+
+  const book = db.prepare('SELECT * FROM reading WHERE id = ?').get(bookId);
+  if (!book) throw new Error('书籍不存在');
+
+  const mode = ['summary', 'mindmap', 'relations'].includes(payload.mode) ? payload.mode : 'summary';
+  const scrollRatio = payload.scroll_ratio !== undefined ? Number(payload.scroll_ratio) : (book.last_scroll_ratio || 0);
+  const headingTitle = String(payload.heading_title || '').trim();
+
+  const file = book.file_id ? db.prepare('SELECT * FROM files WHERE id = ?').get(book.file_id) : null;
+  const extracted = await extractFullTextForFile(db, dataDir, file);
+  const fullText = extracted.text || '';
+
+  let sliceText = '';
+  if (fullText.length > 0) {
+    const center = Math.floor(fullText.length * Math.max(0, Math.min(1, scrollRatio)));
+    const start = Math.max(0, center - 2400);
+    const end = Math.min(fullText.length, center + 4800);
+    sliceText = fullText.slice(start, end);
+  } else {
+    sliceText = book.notes || `《${book.title}》`;
+  }
+
+  const prompts = {
+    summary: {
+      title: `章节速览卡片 · ${headingTitle || book.title}`,
+      sys: '你是专业学术精读教练。请基于提供的书籍当前章节正文，生成一份高密度的中文 Markdown「章节速览卡片」，包含：\n1. **一句话核心主旨**\n2. **3~5 条关键要点**\n3. **核心公式 / 关键概念速查表**（如有公式请用标准 LaTeX `$...$`）。',
+    },
+    mindmap: {
+      title: `章节思维导图 · ${headingTitle || book.title}`,
+      sys: '你是知识结构化专家。请基于提供的书籍正文，先输出一个标准且绝对无语法错误的 Mermaid `flowchart TD` 思维导图代码块（用 ```mermaid 包裹，节点文字用双引号包裹如 `A["核心主题"] --> B["分支1"]`，节点总数控制在 8~14 个，不要使用圆括号或特殊字符破坏语法），随后用 3 行精炼中文总结逻辑主线。',
+    },
+    relations: {
+      title: `概念 / 人物关系图 · ${headingTitle || book.title}`,
+      sys: '你是文本关系图谱分析专家。请提取提供正文中的核心人物或核心概念之间的因果/依赖/对立关系，先输出一个标准且绝对无语法错误的 Mermaid `flowchart LR` 关系图代码块（用 ```mermaid 包裹，节点用双引号如 `A["概念A"] -->|推导| B["概念B"]`，控制在 6~12 个节点），再附一张简洁的 Markdown 关系速查表。',
+    },
+  };
+
+  const spec = prompts[mode];
+  const markdown = await callChatCompletions({
+    baseUrl: settings.ai_base_url,
+    apiKey: settings.ai_api_key,
+    model: settings.ai_model,
+    messages: [
+      { role: 'system', content: spec.sys },
+      {
+        role: 'user',
+        content: `书名：《${book.title}》（${book.author || '未知'}）\n当前章节：${headingTitle || '当前进度附近'}\n\n正文片段：\n${sliceText}`,
+      },
+    ],
+    temperature: 0.35,
+    maxTokens: 1600,
+  });
+
+  const mermaidMatch = markdown.match(/```mermaid\s*([\s\S]*?)```/i);
+  return {
+    mode,
+    title: spec.title,
+    markdown,
+    mermaidCode: mermaidMatch ? mermaidMatch[1].trim() : '',
+    model: settings.ai_model || 'AI',
+  };
 }

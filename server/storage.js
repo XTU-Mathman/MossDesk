@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { decodeTextBuffer } from './ebook.js';
 
 const TEXT_EXTENSIONS = new Set([
   '.md', '.markdown', '.mdx', '.txt', '.csv', '.json', '.tex', '.py', '.js', '.jsx', '.ts', '.tsx',
@@ -7,7 +8,7 @@ const TEXT_EXTENSIONS = new Set([
 ]);
 
 export function ensureDataDirs(dataDir) {
-  for (const sub of ['', 'files', 'notes', 'backups']) {
+  for (const sub of ['', 'files', 'notes', 'backups', 'cache']) {
     const p = sub ? path.join(dataDir, sub) : dataDir;
     if (!fs.existsSync(p)) {
       fs.mkdirSync(p, { recursive: true });
@@ -55,6 +56,7 @@ export function guessMimeType(filename) {
     '.html': 'text/html; charset=utf-8',
     '.css': 'text/css; charset=utf-8',
     '.js': 'application/javascript; charset=utf-8',
+    '.mjs': 'application/javascript; charset=utf-8',
     '.woff2': 'font/woff2',
     '.woff': 'font/woff',
     '.ttf': 'font/ttf',
@@ -90,7 +92,7 @@ export function saveUploadedFile({ dataDir, buffer, originalName, mimeType, cate
   const ext = path.extname(safeOriginal).toLowerCase();
   if (TEXT_EXTENSIONS.has(ext) || resolvedMime.startsWith('text/') || resolvedMime.includes('json')) {
     try {
-      extractedText = buffer.toString('utf8').slice(0, 24000);
+      extractedText = decodeTextBuffer(buffer).text.slice(0, 24000);
     } catch {
       extractedText = '';
     }
@@ -204,12 +206,13 @@ export function buildExportBundle(db) {
   return {
     exportedAt: new Date().toISOString(),
     app: 'MossDesk',
-    version: '0.1.0',
+    version: '0.2.0',
     goals: db.prepare('SELECT * FROM goals ORDER BY id ASC').all(),
     tasks: db.prepare('SELECT * FROM tasks ORDER BY due_date DESC, id DESC').all(),
     reading: db.prepare('SELECT * FROM reading ORDER BY id ASC').all(),
     book_bookmarks: db.prepare('SELECT * FROM book_bookmarks ORDER BY id DESC').all(),
     book_notes: db.prepare('SELECT * FROM book_notes ORDER BY id DESC').all(),
+    book_ai_messages: db.prepare('SELECT * FROM book_ai_messages ORDER BY id ASC').all(),
     files: db.prepare('SELECT * FROM files ORDER BY id DESC').all(),
     notes: db.prepare('SELECT * FROM notes ORDER BY updated_at DESC').all(),
     ai_reviews: db.prepare('SELECT * FROM ai_reviews ORDER BY id DESC').all(),

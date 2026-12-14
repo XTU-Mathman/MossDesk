@@ -24,10 +24,13 @@ import {
 import {
   breakdownTasksWithAi,
   chatWithAi,
+  chatWithBookAi,
+  generateBookStudyCard,
   generateWeeklyReview,
   isAiConfigured,
   summarizeFileWithAi,
   testAiConnection,
+  translateWithBookAi,
 } from './ai.js';
 import {
   ensureTodayNews,
@@ -35,6 +38,12 @@ import {
   getDailyNewsPayload,
   startDailyNewsScheduler,
 } from './news.js';
+import {
+  extractEpubCoverBuffer,
+  getEpubChapterContent,
+  parseEpubBook,
+  parseTxtBook,
+} from './ebook.js';
 
 const DEFAULT_PORT = Number(process.env.MOSSDESK_PORT || 3847);
 const DIST_DIR = path.join(PROJECT_ROOT, 'dist');
@@ -95,7 +104,7 @@ export function createMossServer() {
       SELECT r.*, f.original_name AS file_name, f.category AS file_category, f.rel_path AS file_rel_path
       FROM reading r
       LEFT JOIN files f ON r.file_id = f.id
-      ORDER BY r.is_current DESC, CASE r.status WHEN 'reading' THEN 0 WHEN 'want' THEN 1 ELSE 2 END, r.updated_at DESC, r.id DESC
+      ORDER BY r.is_pinned DESC, r.is_current DESC, CASE r.status WHEN 'reading' THEN 0 WHEN 'want' THEN 1 ELSE 2 END, r.updated_at DESC, r.id DESC
     `).all();
     const reading = books.find((b) => b.is_current === 1) || books[0] || null;
     const files = db.prepare('SELECT * FROM files ORDER BY id DESC').all();
@@ -290,6 +299,178 @@ export function createMossServer() {
         return sendJson(res, 200, { goal: db.prepare('SELECT * FROM goals WHERE id = ?').get(id) });
       }
 
+      // --- Serve Stored Book Cover Images ---
+      const coverFileMatch = pathname.match(/^\/api\/covers\/([^/]+)$/);
+      if (coverFileMatch && method === 'GET') {
+        const safeName = path.basename(decodeURIComponent(coverFileMatch[1]));
+        const absPath = resolveSafeDataPath(dataDir, path.posix.join('files', 'covers', safeName));
+        if (!fs.existsSync(absPath)) return sendJson(res, 404, { error: '封面不存在' });
+        res.writeHead(200, {
+          'Content-Type': guessMimeType(safeName),
+          'Cache-Control': 'public, max-age=86400',
+        });
+        fs.createReadStream(absPath).pipe(res);
+        return;
+      }
+
+      // --- OPDS Personal Library Feed Fetch & Direct Import ---
+      if (method === 'POST' && pathname === '/api/books/opds-fetch') {
+        const body = await readJsonBody(req);
+        const feedUrl = String(body.url || '').trim();
+        if (!/^https?:\/\//i.test(feedUrl)) {
+          return sendJson(res, 400, { error: '请输入有效的 OPDS 订阅地址（http:// 或 https://）' });
+        }
+        let xmlText = '';
+        try {
+          const resp = await fetch(feedUrl, {
+            headers: { 'User-Agent': 'MossDesk-OPDS/0.2', Accept: 'application/atom+xml, application/xml, text/xml, */*' },
+            signal: AbortSignal.timeout(15000),
+          });
+          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+          xmlText = await resp.text();
+        } catch (err) {
+          return sendJson(res, 502, { error: `无法拉取 OPDS 书库：${err.message}` });
+        }
+
+        const feedTitleMatch = xmlText.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+        const feedTitle = feedTitleMatch ? feedTitleMatch[1].replace(/<[^>]+>/g, '').trim() : 'OPDS 书库';
+        const entries = [];
+        const entryRe = /<entry\b[\s\S]*?<\/entry>/gi;
+        let em;
+        while ((em = entryRe.exec(xmlText)) !== null && entries.length < 40) {
+          const block = em[0];
+          const tMatch = block.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+          const aMatch = block.match(/<author[^>]*>[\s\S]*?<name[^>]*>([\s\S]*?)<\/name>/i);
+          const sMatch = block.match(/<(?:summary|content)[^>]*>([\s\S]*?)<\/(?:summary|content)>/i);
+
+          let downloadUrl = '';
+          let downloadType = '';
+          let navUrl = '';
+          let coverUrl = '';
+          const linkRe = /<link\b([^>]+)\/?>/gi;
+          let lm;
+          while ((lm = linkRe.exec(block)) !== null) {
+            const attrs = lm[1];
+            const hrefM = attrs.match(/href\s*=\s*["']([^"']+)["']/i);
+            const relM = attrs.match(/rel\s*=\s*["']([^"']+)["']/i);
+            const typeM = attrs.match(/type\s*=\s*["']([^"']+)["']/i);
+            if (!hrefM) continue;
+            let absHref = hrefM[1].replace(/&amp;/g, '&');
+            try { absHref = new URL(absHref, feedUrl).href; } catch { /* keep */ }
+            const rel = (relM?.[1] || '').toLowerCase();
+            const type = (typeM?.[1] || '').toLowerCase();
+
+            if ((rel.includes('acquisition') || type.includes('epub') || type.includes('pdf') || type.includes('text/plain')) && !downloadUrl) {
+              if (type.includes('epub') || type.includes('pdf') || type.includes('text/plain') || /\.(epub|pdf|txt)(\?|$)/i.test(absHref)) {
+                downloadUrl = absHref;
+                downloadType = type;
+              }
+            }
+            if ((rel.includes('image') || rel.includes('thumbnail')) && !coverUrl) {
+              coverUrl = absHref;
+            }
+            if ((rel === 'subsection' || type.includes('atom+xml')) && !navUrl) {
+              navUrl = absHref;
+            }
+          }
+
+          const title = (tMatch?.[1] || '').replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').replace(/<[^>]+>/g, '').trim();
+          const author = (aMatch?.[1] || '').replace(/<[^>]+>/g, '').trim();
+          const summary = (sMatch?.[1] || '').replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 180);
+          if (title) {
+            entries.push({ title, author, summary, downloadUrl, downloadType, navUrl, coverUrl });
+          }
+        }
+        return sendJson(res, 200, { feedTitle, feedUrl, entries });
+      }
+
+      if (method === 'POST' && pathname === '/api/books/opds-import') {
+        const body = await readJsonBody(req);
+        const dlUrl = String(body.downloadUrl || '').trim();
+        if (!/^https?:\/\//i.test(dlUrl)) return sendJson(res, 400, { error: '无效的电子书下载链接' });
+
+        let fileBuf;
+        let contentType = String(body.downloadType || 'application/octet-stream');
+        try {
+          const resp = await fetch(dlUrl, {
+            headers: { 'User-Agent': 'MossDesk-OPDS/0.2' },
+            signal: AbortSignal.timeout(30000),
+          });
+          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+          contentType = resp.headers.get('content-type') || contentType;
+          fileBuf = Buffer.from(await resp.arrayBuffer());
+        } catch (err) {
+          return sendJson(res, 502, { error: `下载电子书失败：${err.message}` });
+        }
+
+        const ext = contentType.includes('pdf') || /\.pdf(\?|$)/i.test(dlUrl)
+          ? '.pdf'
+          : contentType.includes('text/plain') || /\.txt(\?|$)/i.test(dlUrl)
+            ? '.txt'
+            : '.epub';
+        const rawTitle = String(body.title || 'OPDS电子书').trim();
+        const saved = saveUploadedFile({
+          dataDir,
+          buffer: fileBuf,
+          originalName: `${rawTitle}${ext}`,
+          mimeType: contentType,
+          category: 'auto',
+        });
+
+        const nowIso = new Date().toISOString();
+        const fInfo = db.prepare(`
+          INSERT INTO files (original_name, stored_name, rel_path, category, module, mime_type, size_bytes, extracted_text, ai_summary, created_at)
+          VALUES (?, ?, ?, ?, '阅读', ?, ?, ?, '', ?)
+        `).run(saved.originalName, saved.storedName, saved.relPath, saved.category, saved.mimeType, saved.sizeBytes, saved.extractedText, nowIso);
+        const fileId = fInfo.lastInsertRowid;
+
+        let coverImage = '';
+        let finalTitle = rawTitle;
+        let finalAuthor = String(body.author || '').trim();
+        if (ext === '.epub') {
+          try {
+            const absPath = resolveSafeDataPath(dataDir, saved.relPath);
+            const parsed = await parseEpubBook(absPath);
+            if (parsed.metaTitle) finalTitle = parsed.metaTitle;
+            if (parsed.metaAuthor && !finalAuthor) finalAuthor = parsed.metaAuthor;
+            const cov = await extractEpubCoverBuffer(absPath);
+            if (cov?.buffer) {
+              const covDir = path.join(dataDir, 'files', 'covers');
+              fs.mkdirSync(covDir, { recursive: true });
+              const covName = `epub_${Date.now()}${cov.ext}`;
+              fs.writeFileSync(path.join(covDir, covName), cov.buffer);
+              coverImage = `/api/covers/${covName}`;
+            }
+          } catch {
+            // keep defaults
+          }
+        }
+
+        const bInfo = db.prepare(`
+          INSERT INTO reading (title, author, progress, minutes, excerpts, file_id, notes, category, status, cover_color, cover_image, shelf_group, rating, is_current, created_at, updated_at)
+          VALUES (?, ?, 0, 0, 0, ?, ?, '小说文学', 'reading', 'indigo', ?, 'OPDS 书库', 0, 0, ?, ?)
+        `).run(finalTitle, finalAuthor, fileId, `通过 OPDS 导入：${dlUrl}`, coverImage, nowIso, nowIso);
+        const book = db.prepare(`
+          SELECT r.*, f.original_name AS file_name, f.category AS file_category, f.rel_path AS file_rel_path
+          FROM reading r LEFT JOIN files f ON r.file_id = f.id WHERE r.id = ?
+        `).get(bInfo.lastInsertRowid);
+        return sendJson(res, 201, { book });
+      }
+
+      // --- Cross-Book Notes Plaza (#25) ---
+      if (method === 'GET' && pathname === '/api/books/all-notes') {
+        const rows = db.prepare(`
+          SELECT bn.*, r.title AS book_title, r.author AS book_author, r.cover_color AS book_cover_color,
+                 r.file_id AS book_file_id, f.original_name AS file_name, f.category AS file_category
+          FROM book_notes bn
+          JOIN reading r ON bn.book_id = r.id
+          LEFT JOIN files f ON r.file_id = f.id
+          ORDER BY bn.created_at DESC, bn.id DESC
+          LIMIT 500
+        `).all();
+        return sendJson(res, 200, { notes: rows });
+      }
+
       // --- Bookshelf / Reading CRUD ---
       if (method === 'POST' && pathname === '/api/books') {
         const body = await readJsonBody(req);
@@ -305,8 +486,8 @@ export function createMossServer() {
         const status = body.status || (progress >= 100 ? 'finished' : progress > 0 ? 'reading' : 'want');
 
         const info = db.prepare(`
-          INSERT INTO reading (title, author, progress, minutes, excerpts, file_id, notes, category, status, cover_color, rating, is_current, created_at, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          INSERT INTO reading (title, author, progress, minutes, excerpts, file_id, notes, category, status, cover_color, cover_image, shelf_group, is_pinned, rating, is_current, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `).run(
           title,
           String(body.author || '').trim(),
@@ -318,6 +499,9 @@ export function createMossServer() {
           String(body.category || '小说文学').trim() || '小说文学',
           status,
           String(body.cover_color || 'matcha'),
+          String(body.cover_image || ''),
+          String(body.shelf_group || '').trim(),
+          body.is_pinned ? 1 : 0,
           Math.max(0, Math.min(5, Number(body.rating || 0))),
           isCurrent,
           nowIso,
@@ -355,7 +539,8 @@ export function createMossServer() {
           db.prepare(`
             UPDATE reading
             SET title = ?, author = ?, progress = ?, minutes = ?, excerpts = ?, file_id = ?, notes = ?,
-                category = ?, status = ?, cover_color = ?, rating = ?, is_current = ?, updated_at = ?
+                category = ?, status = ?, cover_color = ?, cover_image = ?, shelf_group = ?, is_pinned = ?,
+                rating = ?, is_current = ?, updated_at = ?
             WHERE id = ?
           `).run(
             body.title !== undefined ? String(body.title).trim() || existing.title : existing.title,
@@ -368,6 +553,9 @@ export function createMossServer() {
             body.category !== undefined ? String(body.category) : existing.category,
             nextStatus,
             body.cover_color !== undefined ? String(body.cover_color) : existing.cover_color,
+            body.cover_image !== undefined ? String(body.cover_image) : (existing.cover_image || ''),
+            body.shelf_group !== undefined ? String(body.shelf_group).trim() : (existing.shelf_group || ''),
+            body.is_pinned !== undefined ? (body.is_pinned ? 1 : 0) : (existing.is_pinned || 0),
             body.rating !== undefined ? Math.max(0, Math.min(5, Number(body.rating))) : existing.rating,
             nextCurrent,
             new Date().toISOString(),
@@ -391,6 +579,39 @@ export function createMossServer() {
         }
       }
 
+      // --- Custom Book Cover Image Upload / Reset ---
+      const bookCoverMatch = pathname.match(/^\/api\/books\/(\d+)\/cover$/);
+      if (bookCoverMatch) {
+        const bookId = Number(bookCoverMatch[1]);
+        const existing = db.prepare('SELECT * FROM reading WHERE id = ?').get(bookId);
+        if (!existing) return sendJson(res, 404, { error: '书籍不存在' });
+        if (method === 'POST') {
+          const buf = await readRawBody(req, 15 * 1024 * 1024);
+          if (!buf.length) return sendJson(res, 400, { error: '封面图片不能为空' });
+          const orig = req.headers['x-filename'] ? decodeURIComponent(String(req.headers['x-filename'])) : 'cover.jpg';
+          const ext = path.extname(orig).toLowerCase() || '.jpg';
+          const covDir = path.join(dataDir, 'files', 'covers');
+          fs.mkdirSync(covDir, { recursive: true });
+          const covName = `book_${bookId}_${Date.now()}${ext}`;
+          fs.writeFileSync(path.join(covDir, covName), buf);
+          const coverUrl = `/api/covers/${covName}`;
+          db.prepare('UPDATE reading SET cover_image = ?, updated_at = ? WHERE id = ?').run(coverUrl, new Date().toISOString(), bookId);
+          const book = db.prepare(`
+            SELECT r.*, f.original_name AS file_name, f.category AS file_category, f.rel_path AS file_rel_path
+            FROM reading r LEFT JOIN files f ON r.file_id = f.id WHERE r.id = ?
+          `).get(bookId);
+          return sendJson(res, 200, { book, coverImage: coverUrl });
+        }
+        if (method === 'DELETE') {
+          db.prepare("UPDATE reading SET cover_image = '', updated_at = ? WHERE id = ?").run(new Date().toISOString(), bookId);
+          const book = db.prepare(`
+            SELECT r.*, f.original_name AS file_name, f.category AS file_category, f.rel_path AS file_rel_path
+            FROM reading r LEFT JOIN files f ON r.file_id = f.id WHERE r.id = ?
+          `).get(bookId);
+          return sendJson(res, 200, { book });
+        }
+      }
+
       // --- Reader Position, Bookmarks, Notes & Export to Knowledge Base ---
       const readerDataMatch = pathname.match(/^\/api\/books\/(\d+)\/reader-data$/);
       if (readerDataMatch && method === 'GET') {
@@ -403,7 +624,112 @@ export function createMossServer() {
 
         const bookmarks = db.prepare('SELECT * FROM book_bookmarks WHERE book_id = ? ORDER BY scroll_ratio ASC, id DESC').all(bookId);
         const notes = db.prepare('SELECT * FROM book_notes WHERE book_id = ? ORDER BY created_at DESC, id DESC').all(bookId);
-        return sendJson(res, 200, { book, bookmarks, notes });
+        const aiMessages = db.prepare('SELECT * FROM book_ai_messages WHERE book_id = ? ORDER BY id ASC').all(bookId);
+        const settings = getSettingsMap(db);
+        return sendJson(res, 200, {
+          book,
+          bookmarks,
+          notes,
+          aiMessages,
+          aiConfigured: isAiConfigured(settings),
+          aiModel: settings.ai_model || '',
+          bookReadable: Boolean(book.file_id),
+        });
+      }
+
+      const bookStructureMatch = pathname.match(/^\/api\/books\/(\d+)\/structure$/);
+      if (bookStructureMatch && method === 'GET') {
+        const bookId = Number(bookStructureMatch[1]);
+        const book = db.prepare(`
+          SELECT r.*, f.original_name AS file_name, f.category AS file_category, f.rel_path AS file_rel_path
+          FROM reading r LEFT JOIN files f ON r.file_id = f.id WHERE r.id = ?
+        `).get(bookId);
+        if (!book || !book.file_rel_path) return sendJson(res, 404, { error: '书籍文件不存在' });
+        const absPath = resolveSafeDataPath(dataDir, book.file_rel_path);
+        if (!fs.existsSync(absPath)) return sendJson(res, 404, { error: '本地书籍文件丢失' });
+
+        if (/\.epub$/i.test(book.file_name || '')) {
+          const parsed = await parseEpubBook(absPath);
+          return sendJson(res, 200, {
+            format: 'epub',
+            metaTitle: parsed.metaTitle,
+            metaAuthor: parsed.metaAuthor,
+            totalChars: parsed.totalChars,
+            chapters: parsed.chapters.map((c) => ({ index: c.index, title: c.title, charCount: c.charCount })),
+          });
+        }
+        if (/\.txt$/i.test(book.file_name || '')) {
+          const parsed = parseTxtBook(absPath);
+          return sendJson(res, 200, {
+            format: 'txt',
+            encoding: parsed.encoding,
+            totalChars: parsed.totalChars,
+            hasDetectedChapters: parsed.hasDetectedChapters,
+            chapters: parsed.chapters.map((c) => ({ index: c.index, title: c.title, charCount: c.charCount })),
+          });
+        }
+        return sendJson(res, 200, { format: 'raw', chapters: [] });
+      }
+
+      const bookChapterMatch = pathname.match(/^\/api\/books\/(\d+)\/chapter\/(\d+)$/);
+      if (bookChapterMatch && method === 'GET') {
+        const bookId = Number(bookChapterMatch[1]);
+        const chapterIdx = Number(bookChapterMatch[2]);
+        const book = db.prepare(`
+          SELECT r.*, f.original_name AS file_name, f.category AS file_category, f.rel_path AS file_rel_path
+          FROM reading r LEFT JOIN files f ON r.file_id = f.id WHERE r.id = ?
+        `).get(bookId);
+        if (!book || !book.file_rel_path) return sendJson(res, 404, { error: '书籍文件不存在' });
+        const absPath = resolveSafeDataPath(dataDir, book.file_rel_path);
+        if (!fs.existsSync(absPath)) return sendJson(res, 404, { error: '本地书籍文件丢失' });
+
+        if (/\.epub$/i.test(book.file_name || '')) {
+          const ch = await getEpubChapterContent(absPath, chapterIdx);
+          return sendJson(res, 200, { format: 'epub', ...ch });
+        }
+        if (/\.txt$/i.test(book.file_name || '')) {
+          const parsed = parseTxtBook(absPath);
+          const safeIdx = Math.max(0, Math.min(parsed.chapters.length - 1, chapterIdx));
+          const ch = parsed.chapters[safeIdx];
+          return sendJson(res, 200, {
+            format: 'txt',
+            index: ch.index,
+            title: ch.title,
+            text: ch.content,
+            encoding: parsed.encoding,
+          });
+        }
+        return sendJson(res, 400, { error: '该文件格式不支持按章读取' });
+      }
+
+      const bookAiChatMatch = pathname.match(/^\/api\/books\/(\d+)\/ai-chat$/);
+      if (bookAiChatMatch) {
+        const bookId = Number(bookAiChatMatch[1]);
+        if (method === 'POST') {
+          const body = await readJsonBody(req);
+          const result = await chatWithBookAi(db, dataDir, bookId, body);
+          return sendJson(res, 200, result);
+        }
+        if (method === 'DELETE') {
+          db.prepare('DELETE FROM book_ai_messages WHERE book_id = ?').run(bookId);
+          return sendJson(res, 200, { ok: true });
+        }
+      }
+
+      const bookTranslateMatch = pathname.match(/^\/api\/books\/(\d+)\/translate$/);
+      if (bookTranslateMatch && method === 'POST') {
+        const bookId = Number(bookTranslateMatch[1]);
+        const body = await readJsonBody(req);
+        const result = await translateWithBookAi(db, bookId, body);
+        return sendJson(res, 200, result);
+      }
+
+      const bookStudyCardMatch = pathname.match(/^\/api\/books\/(\d+)\/study-card$/);
+      if (bookStudyCardMatch && method === 'POST') {
+        const bookId = Number(bookStudyCardMatch[1]);
+        const body = await readJsonBody(req);
+        const result = await generateBookStudyCard(db, dataDir, bookId, body);
+        return sendJson(res, 200, result);
       }
 
       const bookPosMatch = pathname.match(/^\/api\/books\/(\d+)\/position$/);
@@ -427,15 +753,24 @@ export function createMossServer() {
         const nextStatus = progress >= 99 ? 'finished' : (progress > 0 || deltaMinutes > 0 ? 'reading' : existing.status);
         const nowIso = new Date().toISOString();
 
+        const lastPage = body.page_num !== undefined
+          ? Math.max(1, Math.round(Number(body.page_num)))
+          : (existing.last_page || 1);
+        const lastChapterIndex = body.chapter_index !== undefined
+          ? Math.max(0, Math.round(Number(body.chapter_index)))
+          : (existing.last_chapter_index || 0);
+
         db.prepare(`
           UPDATE reading
-          SET last_scroll_top = ?, last_scroll_ratio = ?, last_heading_id = ?, progress = ?,
-              minutes = ?, status = ?, last_read_at = ?, updated_at = ?
+          SET last_scroll_top = ?, last_scroll_ratio = ?, last_heading_id = ?, last_page = ?, last_chapter_index = ?,
+              progress = ?, minutes = ?, status = ?, last_read_at = ?, updated_at = ?
           WHERE id = ?
         `).run(
           scrollTop,
           ratio,
           body.heading_id !== undefined ? String(body.heading_id) : (existing.last_heading_id || ''),
+          lastPage,
+          lastChapterIndex,
           progress,
           nextMinutes,
           nextStatus,
@@ -462,8 +797,8 @@ export function createMossServer() {
         const progress = body.progress !== undefined ? Math.max(0, Math.min(100, Math.round(Number(body.progress)))) : Math.round(ratio * 100);
 
         const info = db.prepare(`
-          INSERT INTO book_bookmarks (book_id, label, heading_title, excerpt, scroll_ratio, progress, created_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?)
+          INSERT INTO book_bookmarks (book_id, label, heading_title, excerpt, scroll_ratio, progress, page_num, chapter_index, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         `).run(
           bookId,
           String(body.label || `书签 · ${progress}%`).trim(),
@@ -471,6 +806,8 @@ export function createMossServer() {
           String(body.excerpt || '').trim().slice(0, 200),
           ratio,
           progress,
+          Math.max(0, Math.round(Number(body.page_num || 0))),
+          Math.max(0, Math.round(Number(body.chapter_index || 0))),
           nowIso,
         );
         return sendJson(res, 201, { bookmark: db.prepare('SELECT * FROM book_bookmarks WHERE id = ?').get(info.lastInsertRowid) });
@@ -496,9 +833,14 @@ export function createMossServer() {
         const ratio = Math.max(0, Math.min(1, Number(body.scroll_ratio || 0)));
         const progress = body.progress !== undefined ? Math.max(0, Math.min(100, Math.round(Number(body.progress)))) : Math.round(ratio * 100);
 
+        const anchorJson = body.anchor_json
+          ? (typeof body.anchor_json === 'string' ? body.anchor_json : JSON.stringify(body.anchor_json)).slice(0, 16000)
+          : '';
+        const tagsStr = String(body.tags || '').trim().slice(0, 200);
+
         const info = db.prepare(`
-          INSERT INTO book_notes (book_id, quote, note, color, heading_title, scroll_ratio, progress, created_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+          INSERT INTO book_notes (book_id, quote, note, color, heading_title, scroll_ratio, progress, page_num, chapter_index, anchor_json, tags, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `).run(
           bookId,
           quote.slice(0, 1200),
@@ -507,6 +849,10 @@ export function createMossServer() {
           String(body.heading_title || '').trim(),
           ratio,
           progress,
+          Math.max(0, Math.round(Number(body.page_num || 0))),
+          Math.max(0, Math.round(Number(body.chapter_index || 0))),
+          anchorJson,
+          tagsStr,
           nowIso,
         );
         const count = db.prepare('SELECT COUNT(*) AS cnt FROM book_notes WHERE book_id = ?').get(bookId).cnt;
@@ -523,10 +869,11 @@ export function createMossServer() {
 
         if (method === 'PATCH') {
           const body = await readJsonBody(req);
-          db.prepare('UPDATE book_notes SET quote = ?, note = ?, color = ? WHERE id = ?').run(
+          db.prepare('UPDATE book_notes SET quote = ?, note = ?, color = ?, tags = ? WHERE id = ?').run(
             body.quote !== undefined ? String(body.quote).trim() : existing.quote,
             body.note !== undefined ? String(body.note).trim() : existing.note,
             body.color !== undefined ? String(body.color) : existing.color,
+            body.tags !== undefined ? String(body.tags).trim().slice(0, 200) : (existing.tags || ''),
             noteId,
           );
           return sendJson(res, 200, { note: db.prepare('SELECT * FROM book_notes WHERE id = ?').get(noteId) });
@@ -538,6 +885,40 @@ export function createMossServer() {
           db.prepare('UPDATE reading SET excerpts = ? WHERE id = ?').run(count, existing.book_id);
           return sendJson(res, 200, { ok: true, excerpts: count });
         }
+      }
+
+      // --- Export Book Notes to Anki CSV (#24) ---
+      const exportAnkiMatch = pathname.match(/^\/api\/books\/(\d+)\/export-anki$/);
+      if (exportAnkiMatch && method === 'GET') {
+        const bookId = Number(exportAnkiMatch[1]);
+        const book = db.prepare('SELECT * FROM reading WHERE id = ?').get(bookId);
+        if (!book) return sendJson(res, 404, { error: '书籍不存在' });
+        const bNotes = db.prepare('SELECT * FROM book_notes WHERE book_id = ? ORDER BY scroll_ratio ASC, id ASC').all(bookId);
+
+        const csvEscape = (val) => `"${String(val || '').replace(/"/g, '""').replace(/\r?\n/g, '<br>')}"`;
+        const bookTag = `MossDesk::${String(book.title || 'Book').replace(/\s+/g, '_')}`;
+        const lines = ['Front,Back,Tags'];
+        for (const item of bNotes) {
+          const loc = item.page_num > 0 ? `第 ${item.page_num} 页` : (item.heading_title || `${item.progress}%`);
+          const front = item.quote
+            ? `【${book.title} · ${loc}】\n${item.quote}`
+            : `【${book.title} · ${loc}】关键笔记复习`;
+          const back = item.note || item.quote || '';
+          const extraTags = String(item.tags || '')
+            .split(/[\s,，]+/)
+            .map((t) => t.replace(/^#/, '').trim())
+            .filter(Boolean)
+            .join(' ');
+          lines.push([csvEscape(front), csvEscape(back), csvEscape(`${bookTag} ${extraTags}`.trim())].join(','));
+        }
+
+        const csvContent = `\uFEFF${lines.join('\r\n')}`;
+        res.writeHead(200, {
+          'Content-Type': 'text/csv; charset=utf-8',
+          'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(`${book.title}_Anki闪卡.csv`)}`,
+        });
+        res.end(csvContent);
+        return;
       }
 
       const exportBookNotesMatch = pathname.match(/^\/api\/books\/(\d+)\/export-notes$/);
@@ -558,10 +939,12 @@ export function createMossServer() {
         if (bNotes.length > 0) {
           mdParts.push(`## 划线与笔记（${bNotes.length} 条）`, '');
           for (const item of bNotes) {
-            const loc = [item.heading_title, `${item.progress}%`].filter(Boolean).join(' · ');
+            const loc = [item.page_num > 0 ? `第 ${item.page_num} 页` : item.heading_title, `${item.progress}%`].filter(Boolean).join(' · ');
+            const backlink = `[📍 回跳原书：${loc}](mossdesk://book/${bookId}?ratio=${item.scroll_ratio || 0}&page=${item.page_num || 0}&chapter=${item.chapter_index || 0})`;
+            const tagLine = item.tags ? ` · 标签：${item.tags}` : '';
             if (item.quote) mdParts.push(`> ${item.quote.replace(/\n/g, '\n> ')}`, '');
-            if (item.note) mdParts.push(`**笔记**（${loc}）：${item.note}`, '');
-            else mdParts.push(`*摘录位置：${loc}*`, '');
+            if (item.note) mdParts.push(`**笔记**（${backlink}${tagLine}）：\n\n${item.note}`, '');
+            else mdParts.push(`*摘录位置：${backlink}${tagLine}*`, '');
             mdParts.push('---', '');
           }
         }
@@ -625,7 +1008,35 @@ export function createMossServer() {
         );
 
         const file = db.prepare('SELECT * FROM files WHERE id = ?').get(info.lastInsertRowid);
-        return sendJson(res, 201, { file, storageStats: getStorageStats(dataDir) });
+        let ebookMeta = null;
+        if (/\.epub$/i.test(file.original_name || '')) {
+          try {
+            const absPath = resolveSafeDataPath(dataDir, file.rel_path);
+            const parsed = await parseEpubBook(absPath);
+            let coverImage = '';
+            try {
+              const cov = await extractEpubCoverBuffer(absPath);
+              if (cov?.buffer) {
+                const covDir = path.join(dataDir, 'files', 'covers');
+                fs.mkdirSync(covDir, { recursive: true });
+                const covName = `epub_${file.id}_${Date.now()}${cov.ext}`;
+                fs.writeFileSync(path.join(covDir, covName), cov.buffer);
+                coverImage = `/api/covers/${covName}`;
+              }
+            } catch {
+              coverImage = '';
+            }
+            ebookMeta = {
+              title: parsed.metaTitle || '',
+              author: parsed.metaAuthor || '',
+              chapterCount: parsed.chapters.length,
+              coverImage,
+            };
+          } catch {
+            ebookMeta = null;
+          }
+        }
+        return sendJson(res, 201, { file, ebookMeta, storageStats: getStorageStats(dataDir) });
       }
 
       const fileContentMatch = pathname.match(/^\/api\/files\/(\d+)\/content$/);
@@ -716,7 +1127,7 @@ export function createMossServer() {
       // --- Settings ---
       if (method === 'PATCH' && pathname === '/api/settings') {
         const body = await readJsonBody(req);
-        const allowed = ['theme', 'quote', 'ai_base_url', 'ai_api_key', 'ai_model', 'backup_dir'];
+        const allowed = ['theme', 'quote', 'ai_base_url', 'ai_api_key', 'ai_model', 'backup_dir', 'book_categories'];
         const patch = {};
         for (const k of allowed) {
           if (body[k] !== undefined) patch[k] = String(body[k]);
@@ -775,7 +1186,7 @@ export function createMossServer() {
 
       if (method === 'POST' && pathname === '/api/ai/chat') {
         const body = await readJsonBody(req);
-        const result = await chatWithAi(db, body.message, body.history);
+        const result = await chatWithAi(db, dataDir, body.message, body.history);
         return sendJson(res, 200, result);
       }
 

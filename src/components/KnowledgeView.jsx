@@ -9,6 +9,7 @@ export default function KnowledgeView({
   onCreateNote,
   onUpdateNote,
   onDeleteNote,
+  onOpenBookBacklink,
 }) {
   const folders = useMemo(() => {
     const set = new Set(notes.map((n) => n.folder || '未分类'));
@@ -228,6 +229,26 @@ export default function KnowledgeView({
                 <div
                   className="p-4 text-xs overflow-y-auto desk-scrollbar md-preview"
                   style={{ backgroundColor: 'var(--desk-card-soft)', color: 'var(--desk-text)' }}
+                  onClick={(e) => {
+                    const link = e.target.closest?.('a[href^="mossdesk://book/"]');
+                    if (!link) return;
+                    e.preventDefault();
+                    try {
+                      const href = link.getAttribute('href') || '';
+                      const m = href.match(/^mossdesk:\/\/book\/(\d+)(?:\?(.*))?$/);
+                      if (m) {
+                        const params = new URLSearchParams(m[2] || '');
+                        onOpenBookBacklink?.({
+                          bookId: Number(m[1]),
+                          ratio: Number(params.get('ratio') || 0),
+                          page: Number(params.get('page') || 0),
+                          chapter: Number(params.get('chapter') || 0),
+                        });
+                      }
+                    } catch {
+                      // ignore malformed backlink
+                    }
+                  }}
                   dangerouslySetInnerHTML={{ __html: renderedHtml }}
                 />
               )}

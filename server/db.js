@@ -168,6 +168,19 @@ export function initDatabase() {
 
     CREATE INDEX IF NOT EXISTS idx_book_bookmarks_book ON book_bookmarks(book_id);
     CREATE INDEX IF NOT EXISTS idx_book_notes_book ON book_notes(book_id);
+
+    CREATE TABLE IF NOT EXISTS book_ai_messages (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      book_id INTEGER NOT NULL REFERENCES reading(id) ON DELETE CASCADE,
+      role TEXT NOT NULL,
+      content TEXT NOT NULL,
+      quote TEXT DEFAULT '',
+      progress INTEGER NOT NULL DEFAULT 0,
+      model TEXT DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_book_ai_messages_book ON book_ai_messages(book_id);
   `);
 
   migrateBookshelfColumns(db);
@@ -188,12 +201,49 @@ function migrateBookshelfColumns(db) {
     ['last_scroll_ratio', 'REAL NOT NULL DEFAULT 0'],
     ['last_heading_id', "TEXT DEFAULT ''"],
     ['last_read_at', "TEXT DEFAULT ''"],
+    ['last_page', 'INTEGER NOT NULL DEFAULT 1'],
+    ['last_chapter_index', 'INTEGER NOT NULL DEFAULT 0'],
+    ['cover_image', "TEXT NOT NULL DEFAULT ''"],
+    ['shelf_group', "TEXT NOT NULL DEFAULT ''"],
+    ['is_pinned', 'INTEGER NOT NULL DEFAULT 0'],
   ];
   for (const [name, ddl] of additions) {
     if (!cols.has(name)) {
       db.exec(`ALTER TABLE reading ADD COLUMN ${name} ${ddl}`);
     }
   }
+
+  // Reader v2 migrations for PDF highlights, chapter anchors & multimodal AI images
+  const noteCols = new Set(db.prepare('PRAGMA table_info(book_notes)').all().map((c) => c.name));
+  for (const [name, ddl] of [
+    ['page_num', 'INTEGER NOT NULL DEFAULT 0'],
+    ['chapter_index', 'INTEGER NOT NULL DEFAULT 0'],
+    ['anchor_json', "TEXT DEFAULT ''"],
+    ['tags', "TEXT DEFAULT ''"],
+  ]) {
+    if (!noteCols.has(name)) {
+      db.exec(`ALTER TABLE book_notes ADD COLUMN ${name} ${ddl}`);
+    }
+  }
+
+  const bmCols = new Set(db.prepare('PRAGMA table_info(book_bookmarks)').all().map((c) => c.name));
+  for (const [name, ddl] of [
+    ['page_num', 'INTEGER NOT NULL DEFAULT 0'],
+    ['chapter_index', 'INTEGER NOT NULL DEFAULT 0'],
+  ]) {
+    if (!bmCols.has(name)) {
+      db.exec(`ALTER TABLE book_bookmarks ADD COLUMN ${name} ${ddl}`);
+    }
+  }
+
+  const aiCols = new Set(db.prepare('PRAGMA table_info(book_ai_messages)').all().map((c) => c.name));
+  if (!aiCols.has('image_data')) {
+    db.exec("ALTER TABLE book_ai_messages ADD COLUMN image_data TEXT DEFAULT ''");
+  }
+  if (!aiCols.has('citations_json')) {
+    db.exec("ALTER TABLE book_ai_messages ADD COLUMN citations_json TEXT DEFAULT ''");
+  }
+
   // Ensure at least one book is marked current if books exist
   const hasCurrent = db.prepare('SELECT COUNT(*) AS cnt FROM reading WHERE is_current = 1').get().cnt;
   if (hasCurrent === 0) {

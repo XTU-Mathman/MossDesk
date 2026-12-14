@@ -31,8 +31,28 @@ export const api = {
   createBook: (payload) => request('/api/books', { method: 'POST', body: JSON.stringify(payload) }),
   updateBook: (id, patch) => request(`/api/books/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
   deleteBook: (id) => request(`/api/books/${id}`, { method: 'DELETE' }),
+  async uploadBookCover(bookId, file) {
+    const res = await fetch(`/api/books/${bookId}/cover`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': file.type || 'image/jpeg',
+        'x-filename': encodeURIComponent(file.name || 'cover.jpg'),
+      },
+      body: file,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || '封面上传失败');
+    return data;
+  },
+  resetBookCover: (bookId) => request(`/api/books/${bookId}/cover`, { method: 'DELETE' }),
+  fetchOpdsFeed: (url) => request('/api/books/opds-fetch', { method: 'POST', body: JSON.stringify({ url }) }),
+  importOpdsBook: (payload) => request('/api/books/opds-import', { method: 'POST', body: JSON.stringify(payload) }),
 
   getBookReaderData: (id) => request(`/api/books/${id}/reader-data`),
+  getAllBookNotes: () => request('/api/books/all-notes'),
+  getAnkiExportUrl: (bookId) => `/api/books/${bookId}/export-anki`,
+  getBookStructure: (id) => request(`/api/books/${id}/structure`),
+  getBookChapter: (id, index) => request(`/api/books/${id}/chapter/${index}`),
   saveBookPosition: (id, payload) => request(`/api/books/${id}/position`, { method: 'POST', body: JSON.stringify(payload) }),
   createBookmark: (bookId, payload) => request(`/api/books/${bookId}/bookmarks`, { method: 'POST', body: JSON.stringify(payload) }),
   deleteBookmark: (id) => request(`/api/bookmarks/${id}`, { method: 'DELETE' }),
@@ -40,6 +60,10 @@ export const api = {
   updateBookNote: (id, patch) => request(`/api/book-notes/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
   deleteBookNote: (id) => request(`/api/book-notes/${id}`, { method: 'DELETE' }),
   exportBookNotesToKb: (bookId) => request(`/api/books/${bookId}/export-notes`, { method: 'POST' }),
+  chatBookAi: (bookId, payload) => request(`/api/books/${bookId}/ai-chat`, { method: 'POST', body: JSON.stringify(payload) }),
+  clearBookAiChat: (bookId) => request(`/api/books/${bookId}/ai-chat`, { method: 'DELETE' }),
+  translateBookText: (bookId, payload) => request(`/api/books/${bookId}/translate`, { method: 'POST', body: JSON.stringify(payload) }),
+  generateBookStudyCard: (bookId, payload) => request(`/api/books/${bookId}/study-card`, { method: 'POST', body: JSON.stringify(payload) }),
 
   async uploadFile(file, { moduleName = '科研', category = 'auto' } = {}) {
     const res = await fetch('/api/files', {

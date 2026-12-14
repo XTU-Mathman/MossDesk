@@ -134,8 +134,8 @@ function createWindow(appUrl) {
           })()`);
           await new Promise((r) => setTimeout(r, 350));
           await mainWindow.webContents.executeJavaScript(`(() => {
-            const drawerBtn = Array.from(document.querySelectorAll('button')).find((b) => b.innerText.includes('笔记/书签'));
-            if (drawerBtn) drawerBtn.click();
+            const aiBtn = Array.from(document.querySelectorAll('button')).find((b) => b.innerText.includes('问 AI'));
+            if (aiBtn) aiBtn.click();
           })()`);
           await new Promise((r) => setTimeout(r, 250));
           readerKatex = await mainWindow.webContents.executeJavaScript(`({
@@ -143,7 +143,7 @@ function createWindow(appUrl) {
             displayCount: document.querySelectorAll('.md-reader-prose .katex-display').length,
             hasToc: document.body.innerText.includes('目录大纲'),
             hasAa: document.body.innerText.includes('Aa'),
-            hasNotesDrawer: document.body.innerText.includes('划线与笔记') && document.body.innerText.includes('书签 (1)'),
+            hasAiCompanion: document.body.innerText.includes('AI 伴读') && document.body.innerText.includes('解释这段/公式') && document.body.innerText.includes('书签 (1)'),
             hasPageTurn: document.body.innerText.includes('上一页') && document.body.innerText.includes('下一页'),
           })`);
         }

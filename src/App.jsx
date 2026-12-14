@@ -206,17 +206,22 @@ export default function App() {
   const handleImportBookFile = async (file, coverColor = 'matcha') => {
     try {
       const uploaded = await api.uploadFile(file, { moduleName: '阅读', category: 'auto' });
-      const cleanTitle = file.name.replace(/\.[^.]+$/, '');
+      const meta = uploaded.ebookMeta || {};
+      const cleanTitle = (meta.title && meta.title.trim()) || file.name.replace(/\.[^.]+$/, '');
+      const cleanAuthor = (meta.author && meta.author.trim()) || '';
       const isNovelExt = /\.(txt|epub)$/i.test(file.name);
       await api.createBook({
         title: cleanTitle,
-        author: '',
+        author: cleanAuthor,
         category: isNovelExt ? '小说文学' : '专业技术',
         status: 'reading',
         progress: 0,
         cover_color: coverColor,
+        cover_image: meta.coverImage || '',
         file_id: uploaded.file.id,
-        notes: `已导入本地电子书：${file.name}`,
+        notes: meta.chapterCount
+          ? `已导入 EPUB 电子书：${file.name}（共 ${meta.chapterCount} 章）`
+          : `已导入本地电子书：${file.name}`,
       });
       await refreshAll(data?.heatmap?.year, data?.heatmap?.month);
       showToast(`已导入《${cleanTitle}》并上架到我的书库`);
@@ -605,6 +610,10 @@ export default function App() {
               key={bookStatusFilter}
               books={data.books || []}
               files={data.files}
+              savedCategories={data.settings?.book_categories || ''}
+              onSaveCategories={(list) => handleSaveSettings({ book_categories: JSON.stringify(list) })}
+              aiConfigured={data.aiConfigured}
+              aiModel={data.settings?.ai_model}
               initialStatusFilter={bookStatusFilter}
               onCreateBook={handleCreateBook}
               onUpdateBook={handleUpdateReading}
@@ -612,6 +621,7 @@ export default function App() {
               onImportBookFile={handleImportBookFile}
               onRefreshAll={() => refreshAll(data?.heatmap?.year, data?.heatmap?.month)}
               onNotify={showToast}
+              onOpenAiSettings={() => { setSettingsTab('ai'); setSettingsOpen(true); }}
             />
           ) : activeTab === 'files' ? (
             <FileVaultView
@@ -639,6 +649,19 @@ export default function App() {
               onCreateNote={handleCreateNote}
               onUpdateNote={handleUpdateNote}
               onDeleteNote={handleDeleteNote}
+              onOpenBookBacklink={({ bookId, ratio, page, chapter }) => {
+                const targetBook = (data.books || []).find((b) => b.id === bookId);
+                if (!targetBook) {
+                  showToast('未找到对应的书库书籍（可能已被移出书架）');
+                  return;
+                }
+                if (!targetBook.file_id) {
+                  setActiveTab('bookshelf');
+                  showToast(`《${targetBook.title}》尚未绑定本地电子书文件`);
+                  return;
+                }
+                setQuickReaderBook({ ...targetBook, _jump: { ratio, page, chapter } });
+              }}
             />
           ) : activeTab === 'goals' ? (
             <GoalsView
@@ -775,9 +798,14 @@ export default function App() {
       {quickReaderBook && (
         <BookReaderModal
           book={quickReaderBook}
+          allBooks={data.books || []}
+          initialJump={quickReaderBook._jump || null}
+          aiConfigured={data.aiConfigured}
+          aiModel={data.settings?.ai_model}
           onClose={() => setQuickReaderBook(null)}
           onBookMutated={() => refreshAll(data?.heatmap?.year, data?.heatmap?.month)}
           onNotify={showToast}
+          onOpenAiSettings={() => { setSettingsTab('ai'); setSettingsOpen(true); }}
         />
       )}
 
