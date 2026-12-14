@@ -79,6 +79,7 @@ function createWindow(appUrl) {
       contextIsolation: true,
       nodeIntegration: false,
       spellcheck: false,
+      webviewTag: true,
     },
   });
 
@@ -192,6 +193,12 @@ ipcMain.handle('window:toggle-maximize', () => {
 
 ipcMain.handle('window:is-maximized', () => Boolean(mainWindow?.isMaximized()));
 
+ipcMain.handle('window:set-always-on-top', (_event, flag) => {
+  if (!mainWindow) return false;
+  mainWindow.setAlwaysOnTop(Boolean(flag), 'floating');
+  return Boolean(mainWindow.isAlwaysOnTop());
+});
+
 ipcMain.handle('window:close', () => {
   mainWindow?.close();
 });
@@ -201,6 +208,16 @@ ipcMain.handle('dialog:pick-folder', async () => {
   const res = await dialog.showOpenDialog(mainWindow, {
     title: '选择网盘/备份同步目录（如 OneDrive、坚果云文件夹）',
     properties: ['openDirectory', 'createDirectory'],
+  });
+  if (res.canceled || !res.filePaths.length) return null;
+  return res.filePaths[0];
+});
+
+ipcMain.handle('dialog:pick-course-folder', async () => {
+  if (!mainWindow) return null;
+  const res = await dialog.showOpenDialog(mainWindow, {
+    title: '选择本地课程视频文件夹（零拷贝外链导入，不占双倍硬盘空间）',
+    properties: ['openDirectory'],
   });
   if (res.canceled || !res.filePaths.length) return null;
   return res.filePaths[0];
@@ -220,6 +237,36 @@ ipcMain.handle('shell:reveal-file', async (_event, relPath) => {
   }
   await shell.openPath(activeDataDir);
   return false;
+});
+
+ipcMain.handle('desktop:capture-rect', async (_event, rect) => {
+  if (!mainWindow || !rect) return '';
+  const safeRect = {
+    x: Math.max(0, Math.round(Number(rect.x) || 0)),
+    y: Math.max(0, Math.round(Number(rect.y) || 0)),
+    width: Math.max(16, Math.round(Number(rect.width) || 320)),
+    height: Math.max(16, Math.round(Number(rect.height) || 180)),
+  };
+  const img = await mainWindow.webContents.capturePage(safeRect);
+  return img.toDataURL();
+});
+
+// Keep embedded course <webview> navigation & popups inside the app instead of jumping to system browser
+app.on('web-contents-created', (_event, contents) => {
+  if (contents.getType() === 'webview') {
+    contents.setWindowOpenHandler(({ url }) => {
+      if (/^https?:\/\//i.test(url)) {
+        contents.loadURL(url).catch(() => {});
+      }
+      return { action: 'deny' };
+    });
+    contents.on('enter-html-full-screen', () => {
+      mainWindow?.setFullScreen(true);
+    });
+    contents.on('leave-html-full-screen', () => {
+      if (mainWindow?.isFullScreen()) mainWindow.setFullScreen(false);
+    });
+  }
 });
 
 app.on('second-instance', () => {

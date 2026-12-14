@@ -181,6 +181,107 @@ export function initDatabase() {
     );
 
     CREATE INDEX IF NOT EXISTS idx_book_ai_messages_book ON book_ai_messages(book_id);
+
+    CREATE TABLE IF NOT EXISTS courses (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      title TEXT NOT NULL,
+      instructor TEXT DEFAULT '',
+      platform TEXT NOT NULL DEFAULT '本地视频',
+      category TEXT NOT NULL DEFAULT '计算机与AI',
+      source_type TEXT NOT NULL DEFAULT 'local',
+      source_url TEXT DEFAULT '',
+      bvid TEXT DEFAULT '',
+      file_id INTEGER REFERENCES files(id) ON DELETE SET NULL,
+      cover_color TEXT NOT NULL DEFAULT 'matcha',
+      cover_image TEXT DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'learning',
+      progress INTEGER NOT NULL DEFAULT 0,
+      total_minutes INTEGER NOT NULL DEFAULT 0,
+      last_position_sec INTEGER NOT NULL DEFAULT 0,
+      current_episode INTEGER NOT NULL DEFAULT 1,
+      total_episodes INTEGER NOT NULL DEFAULT 1,
+      notes TEXT DEFAULT '',
+      is_pinned INTEGER NOT NULL DEFAULT 0,
+      last_watched_at TEXT DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS course_episodes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      course_id INTEGER NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+      ep_index INTEGER NOT NULL DEFAULT 1,
+      title TEXT NOT NULL,
+      source_type TEXT NOT NULL DEFAULT 'local',
+      source_url TEXT DEFAULT '',
+      file_id INTEGER REFERENCES files(id) ON DELETE SET NULL,
+      duration_sec INTEGER NOT NULL DEFAULT 0,
+      last_position_sec INTEGER NOT NULL DEFAULT 0,
+      done INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS course_notes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      course_id INTEGER NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+      episode_id INTEGER DEFAULT 0,
+      ep_index INTEGER NOT NULL DEFAULT 1,
+      timestamp_sec INTEGER NOT NULL DEFAULT 0,
+      timestamp_label TEXT DEFAULT '00:00',
+      content TEXT NOT NULL,
+      tag TEXT DEFAULT '#重点',
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS course_subtitles (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      course_id INTEGER NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+      ep_index INTEGER NOT NULL DEFAULT 1,
+      lang TEXT DEFAULT 'zh',
+      cues_json TEXT NOT NULL DEFAULT '[]',
+      raw_text TEXT DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS course_mistakes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      course_id INTEGER NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+      ep_index INTEGER NOT NULL DEFAULT 1,
+      question TEXT NOT NULL,
+      options_json TEXT DEFAULT '[]',
+      answer TEXT DEFAULT '',
+      user_answer TEXT DEFAULT '',
+      explanation TEXT DEFAULT '',
+      mastered INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS course_ai_messages (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      course_id INTEGER NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+      role TEXT NOT NULL,
+      content TEXT NOT NULL,
+      image_data TEXT DEFAULT '',
+      ep_index INTEGER NOT NULL DEFAULT 1,
+      timestamp_label TEXT DEFAULT '',
+      model TEXT DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS course_study_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      study_date TEXT NOT NULL,
+      course_id INTEGER NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+      minutes INTEGER NOT NULL DEFAULT 0,
+      UNIQUE(study_date, course_id)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_course_episodes_course ON course_episodes(course_id);
+    CREATE INDEX IF NOT EXISTS idx_course_notes_course ON course_notes(course_id);
+    CREATE INDEX IF NOT EXISTS idx_course_subtitles_course ON course_subtitles(course_id, ep_index);
+    CREATE INDEX IF NOT EXISTS idx_course_mistakes_course ON course_mistakes(course_id);
+    CREATE INDEX IF NOT EXISTS idx_course_ai_messages_course ON course_ai_messages(course_id);
+    CREATE INDEX IF NOT EXISTS idx_course_study_logs_date ON course_study_logs(study_date);
   `);
 
   migrateBookshelfColumns(db);
@@ -242,6 +343,29 @@ function migrateBookshelfColumns(db) {
   }
   if (!aiCols.has('citations_json')) {
     db.exec("ALTER TABLE book_ai_messages ADD COLUMN citations_json TEXT DEFAULT ''");
+  }
+
+  // Courses v0.3.1 migrations (skip intro/outro, auto-next, timeline segments)
+  const courseCols = new Set(db.prepare('PRAGMA table_info(courses)').all().map((c) => c.name));
+  for (const [name, ddl] of [
+    ['skip_intro_sec', 'INTEGER NOT NULL DEFAULT 0'],
+    ['skip_outro_sec', 'INTEGER NOT NULL DEFAULT 0'],
+    ['auto_next', 'INTEGER NOT NULL DEFAULT 1'],
+  ]) {
+    if (!courseCols.has(name)) {
+      db.exec(`ALTER TABLE courses ADD COLUMN ${name} ${ddl}`);
+    }
+  }
+  const epCols = new Set(db.prepare('PRAGMA table_info(course_episodes)').all().map((c) => c.name));
+  if (!epCols.has('segments_json')) {
+    db.exec("ALTER TABLE course_episodes ADD COLUMN segments_json TEXT DEFAULT ''");
+  }
+  if (!epCols.has('external_path')) {
+    db.exec("ALTER TABLE course_episodes ADD COLUMN external_path TEXT DEFAULT ''");
+  }
+  const cNoteCols = new Set(db.prepare('PRAGMA table_info(course_notes)').all().map((c) => c.name));
+  if (!cNoteCols.has('image_data')) {
+    db.exec("ALTER TABLE course_notes ADD COLUMN image_data TEXT DEFAULT ''");
   }
 
   // Ensure at least one book is marked current if books exist
@@ -373,7 +497,29 @@ export function getMonthHeatmap(db, year, month) {
   for (const r of rows) {
     const day = Number(r.due_date.slice(8, 10));
     if (!Number.isNaN(day)) {
-      result[day] = { total: Number(r.total), done: Number(r.done) };
+      result[day] = { total: Number(r.total), done: Number(r.done), courseMinutes: 0 };
+    }
+  }
+
+  // Merge online course study minutes into monthly heatmap (#27)
+  const studyRows = db.prepare(`
+    SELECT study_date, SUM(minutes) AS mins
+    FROM course_study_logs
+    WHERE study_date LIKE ?
+    GROUP BY study_date
+  `).all(`${prefix}%`);
+  for (const sr of studyRows) {
+    const day = Number(sr.study_date.slice(8, 10));
+    const mins = Number(sr.mins) || 0;
+    if (!Number.isNaN(day) && mins > 0) {
+      const units = Math.max(1, Math.min(4, Math.ceil(mins / 20)));
+      if (!result[day]) {
+        result[day] = { total: units, done: units, courseMinutes: mins };
+      } else {
+        result[day].total += units;
+        result[day].done += units;
+        result[day].courseMinutes = (result[day].courseMinutes || 0) + mins;
+      }
     }
   }
   return result;
@@ -387,5 +533,7 @@ export function getRecordedDays(db) {
   for (const r of noteDates) if (r.d) dates.add(r.d);
   const fileDates = db.prepare('SELECT DISTINCT substr(created_at, 1, 10) AS d FROM files').all();
   for (const r of fileDates) if (r.d) dates.add(r.d);
+  const studyDates = db.prepare('SELECT DISTINCT study_date AS d FROM course_study_logs WHERE minutes > 0').all();
+  for (const r of studyDates) if (r.d) dates.add(r.d);
   return Math.max(1, dates.size);
 }

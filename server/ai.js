@@ -639,3 +639,510 @@ export async function generateBookStudyCard(db, dataDir, bookId, payload = {}) {
     model: settings.ai_model || 'AI',
   };
 }
+
+/**
+ * Online Course AI Teaching Assistant (supports course notes context + video frame screenshot).
+ */
+export async function chatWithCourseAi(db, courseId, payload = {}) {
+  const settings = getSettingsMap(db);
+  if (!isAiConfigured(settings)) {
+    const err = new Error('尚未配置 AI 接口和 API Key，请先在右上角「设置」中配置后使用课程 AI 助教。');
+    err.needsConfig = true;
+    throw err;
+  }
+
+  const course = db.prepare('SELECT * FROM courses WHERE id = ?').get(courseId);
+  if (!course) throw new Error('课程不存在');
+
+  const question = String(payload.message || '').trim();
+  if (!question) throw new Error('请输入你想问 AI 助教的问题');
+
+  const episodeTitle = String(payload.episode_title || '').trim();
+  const timestampLabel = String(payload.timestamp_label || '').trim();
+  const imageData = typeof payload.image_data === 'string' && payload.image_data.startsWith('data:image/')
+    ? payload.image_data.slice(0, 4 * 1024 * 1024)
+    : '';
+  const recentNotes = db.prepare('SELECT timestamp_label, content, tag FROM course_notes WHERE course_id = ? ORDER BY id DESC LIMIT 10').all(courseId);
+  const history = Array.isArray(payload.history)
+    ? payload.history.slice(-8).map((m) => ({
+        role: m.role === 'user' ? 'user' : 'assistant',
+        content: String(m.content || '').slice(0, 1500),
+      }))
+    : [];
+
+  const ctx = [
+    `当前学习课程：《${course.title}》`,
+    course.instructor ? `讲师 / UP主：${course.instructor}` : '',
+    `来源平台：${course.platform} · 分类：${course.category}`,
+    episodeTitle ? `当前小节：${episodeTitle}` : '',
+    timestampLabel ? `当前播放时间点：${timestampLabel}` : '',
+    course.notes ? `课程简介：${course.notes.slice(0, 600)}` : '',
+    recentNotes.length
+      ? `用户已记下的课程时间戳笔记：\n${recentNotes.map((n) => `- [${n.timestamp_label}] (${n.tag}) ${n.content.slice(0, 150)}`).join('\n')}`
+      : '',
+  ].filter(Boolean).join('\n');
+
+  const userMsg = imageData
+    ? {
+        role: 'user',
+        content: [
+          { type: 'text', text: `${question}\n（附带了当前课程视频帧截图，请结合板书/PPT/公式内容详细解答；公式请使用标准 LaTeX）` },
+          { type: 'image_url', image_url: { url: imageData } },
+        ],
+      }
+    : { role: 'user', content: question };
+
+  const reply = await callChatCompletions({
+    baseUrl: settings.ai_base_url,
+    apiKey: settings.ai_api_key,
+    model: settings.ai_model,
+    messages: [
+      {
+        role: 'system',
+        content: `你是 MossDesk 在线课程模块的专属「AI 助教」。请结合当前课程信息、用户笔记与视频截图，用清晰、启发式的中文解答问题；涉及数学或代码公式请使用标准 LaTeX（\`$...$\` / \`$$...$$\`）和 Markdown 代码块。\n\n${ctx}`,
+      },
+      ...history,
+      userMsg,
+    ],
+    temperature: 0.45,
+    maxTokens: 1400,
+  });
+
+  // Persist course AI chat history in SQLite
+  const nowIso = new Date().toISOString();
+  const modelName = settings.ai_model || 'AI';
+  const epIdx = Math.max(1, Number(payload.ep_index || 1));
+  const uInfo = db.prepare(`
+    INSERT INTO course_ai_messages (course_id, role, content, image_data, ep_index, timestamp_label, model, created_at)
+    VALUES (?, 'user', ?, ?, ?, ?, '', ?)
+  `).run(courseId, question, imageData, epIdx, timestampLabel, nowIso);
+  const aInfo = db.prepare(`
+    INSERT INTO course_ai_messages (course_id, role, content, image_data, ep_index, timestamp_label, model, created_at)
+    VALUES (?, 'assistant', ?, '', ?, ?, ?, ?)
+  `).run(courseId, reply, epIdx, timestampLabel, modelName, new Date().toISOString());
+
+  return {
+    reply,
+    model: modelName,
+    userMessage: db.prepare('SELECT * FROM course_ai_messages WHERE id = ?').get(uInfo.lastInsertRowid),
+    aiMessage: db.prepare('SELECT * FROM course_ai_messages WHERE id = ?').get(aInfo.lastInsertRowid),
+  };
+}
+
+function fmtSec(sec = 0) {
+  const s = Math.max(0, Math.floor(Number(sec) || 0));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const r = s % 60;
+  if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+  return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+}
+
+function parseSrtTimeToSec(str = '') {
+  const clean = String(str || '').trim().replace(',', '.');
+  const parts = clean.split(':').map((x) => Number(x));
+  if (parts.some((n) => Number.isNaN(n))) return 0;
+  if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+  if (parts.length === 2) return parts[0] * 60 + parts[1];
+  return Number(clean) || 0;
+}
+
+/**
+ * Parse .srt / .vtt / plain subtitle text into structured cues [{ start, end, text }].
+ */
+export function parseSubtitleText(rawText = '') {
+  const text = String(rawText || '').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').trim();
+  if (!text) return [];
+  const cues = [];
+  const blocks = text.split(/\n{2,}/);
+  for (const blk of blocks) {
+    const lines = blk.split('\n').map((l) => l.trim()).filter(Boolean);
+    if (!lines.length) continue;
+    if (/^WEBVTT/i.test(lines[0]) || /^NOTE\b/i.test(lines[0])) continue;
+    const timeIdx = lines.findIndex((l) => l.includes('-->'));
+    if (timeIdx >= 0) {
+      const [sRaw, eRaw] = lines[timeIdx].split('-->').map((s) => s.trim().split(/\s+/)[0]);
+      const start = parseSrtTimeToSec(sRaw);
+      const end = parseSrtTimeToSec(eRaw);
+      const body = lines.slice(timeIdx + 1).join(' ').replace(/<[^>]+>/g, '').trim();
+      if (body) cues.push({ start: Math.round(start * 10) / 10, end: Math.round(end * 10) / 10, text: body });
+    }
+  }
+  return cues;
+}
+
+/**
+ * Local cross-episode retrieval across subtitles, notes & episode titles (Feature 12).
+ */
+export function searchCourseKnowledge(db, courseId, query = '', limit = 8) {
+  const q = String(query || '').trim().toLowerCase();
+  const terms = Array.from(new Set(q.split(/[\s,，。？！?!、;；:：()（）]+/).filter((t) => t.length >= 1)));
+  // Also extract 2-gram Chinese chunks for CJK queries without spaces
+  const cjk = q.replace(/[^\u4e00-\u9fa5]/g, '');
+  for (let i = 0; i < cjk.length - 1; i++) {
+    terms.push(cjk.slice(i, i + 2));
+  }
+  const uniqTerms = Array.from(new Set(terms)).filter(Boolean);
+
+  const hits = [];
+  const scoreText = (str) => {
+    const low = String(str || '').toLowerCase();
+    if (!low) return 0;
+    let sc = 0;
+    if (q && low.includes(q)) sc += 8;
+    for (const t of uniqTerms) {
+      if (low.includes(t)) sc += t.length >= 2 ? 2.5 : 1;
+    }
+    return sc;
+  };
+
+  // 1. Search course_notes
+  const notes = db.prepare('SELECT ep_index, timestamp_sec, timestamp_label, content, tag FROM course_notes WHERE course_id = ?').all(courseId);
+  for (const n of notes) {
+    const sc = scoreText(`${n.tag} ${n.content}`);
+    if (sc > 0) {
+      hits.push({
+        ep_index: n.ep_index || 1,
+        timestamp_sec: n.timestamp_sec || 0,
+        timestamp_label: n.timestamp_label || fmtSec(n.timestamp_sec || 0),
+        source: '笔记',
+        snippet: n.content.slice(0, 140),
+        score: sc + 1.5,
+      });
+    }
+  }
+
+  // 2. Search course_subtitles (group nearby cues into readable ~3-cue snippets)
+  const subs = db.prepare('SELECT ep_index, cues_json FROM course_subtitles WHERE course_id = ?').all(courseId);
+  for (const s of subs) {
+    let cues = [];
+    try { cues = JSON.parse(s.cues_json || '[]'); } catch { cues = []; }
+    for (let i = 0; i < cues.length; i++) {
+      const c = cues[i];
+      const sc = scoreText(c.text);
+      if (sc > 0) {
+        const merged = cues.slice(Math.max(0, i - 1), Math.min(cues.length, i + 2)).map((x) => x.text).join(' ');
+        hits.push({
+          ep_index: s.ep_index || 1,
+          timestamp_sec: Math.floor(c.start || 0),
+          timestamp_label: fmtSec(c.start || 0),
+          source: '字幕',
+          snippet: merged.slice(0, 160),
+          score: sc,
+        });
+        i += 2; // avoid duplicate adjacent hits
+      }
+    }
+  }
+
+  // 3. Search episode titles & segments
+  const eps = db.prepare('SELECT ep_index, title, segments_json FROM course_episodes WHERE course_id = ?').all(courseId);
+  for (const ep of eps) {
+    const sc = scoreText(ep.title);
+    if (sc > 0) {
+      hits.push({
+        ep_index: ep.ep_index || 1,
+        timestamp_sec: 0,
+        timestamp_label: '00:00',
+        source: '目录',
+        snippet: `第 ${ep.ep_index} 集：${ep.title}`,
+        score: sc + 1,
+      });
+    }
+    if (ep.segments_json) {
+      try {
+        const segs = JSON.parse(ep.segments_json);
+        for (const seg of segs) {
+          const ssc = scoreText(`${seg.label} ${seg.summary || ''}`);
+          if (ssc > 0) {
+            hits.push({
+              ep_index: ep.ep_index || 1,
+              timestamp_sec: Number(seg.time_sec) || 0,
+              timestamp_label: fmtSec(seg.time_sec || 0),
+              source: '分段',
+              snippet: `${seg.label}${seg.summary ? `：${seg.summary}` : ''}`,
+              score: ssc + 1.2,
+            });
+          }
+        }
+      } catch { /* ignore */ }
+    }
+  }
+
+  hits.sort((a, b) => b.score - a.score);
+  return hits.slice(0, limit);
+}
+
+/**
+ * Unified Course AI Learning Suite (Features 7, 8, 9, 10, 11, 12, 13).
+ * mode: 'mindmap' | 'ocr_latex' | 'quiz' | 'segments' | 'reexplain' | 'cross_search' | 'study_guide'
+ */
+export async function runCourseAiTool(db, courseId, payload = {}) {
+  const mode = String(payload.mode || 'mindmap');
+  const epIndex = Math.max(1, Number(payload.ep_index || 1));
+  const currentSec = Math.max(0, Number(payload.current_sec || 0));
+  const durationSec = Math.max(0, Number(payload.duration_sec || 0));
+  const query = String(payload.query || '').trim();
+  const imageData = typeof payload.image_data === 'string' && payload.image_data.startsWith('data:image/')
+    ? payload.image_data.slice(0, 4 * 1024 * 1024)
+    : '';
+
+  const course = db.prepare('SELECT * FROM courses WHERE id = ?').get(courseId);
+  if (!course) throw new Error('课程不存在');
+
+  // Allow local cross_search citations even before AI check
+  if (mode === 'cross_search') {
+    const localHits = searchCourseKnowledge(db, courseId, query, 8);
+    const settings = getSettingsMap(db);
+    if (!isAiConfigured(settings)) {
+      return {
+        mode,
+        citations: localHits,
+        markdown: localHits.length
+          ? `已在本课程的笔记、字幕与目录中找到 **${localHits.length}** 处相关片段（点击下方定位卡片可直接跳转集数与秒数）。配置 AI Key 后可由 AI 自动综合解答。`
+          : `未在当前课程的笔记、字幕或目录中找到与「${query}」匹配的片段。可先导入本集字幕或记录几条笔记。`,
+        model: '本地索引',
+      };
+    }
+    const ctxHits = localHits.length
+      ? localHits.map((h, i) => `[${i + 1}] [P${h.ep_index} · ${h.timestamp_label}] (${h.source}) ${h.snippet}`).join('\n')
+      : '（暂未检索到精确匹配字幕或笔记，请结合课程主题给出学习指引）';
+    const reply = await callChatCompletions({
+      baseUrl: settings.ai_base_url,
+      apiKey: settings.ai_api_key,
+      model: settings.ai_model,
+      messages: [
+        {
+          role: 'system',
+          content: `你是 MossDesk 课程跨集检索导师。请基于下方从整门课《${course.title}》检索出的字幕/笔记/目录片段回答用户问题，明确指出知识点出现在哪一集、哪个时间点（如 P${epIndex} · 12:30），并使用标准 Markdown 与 LaTeX。\n\n检索片段：\n${ctxHits}`,
+        },
+        { role: 'user', content: query || '请总结这门课的核心知识点分布' },
+      ],
+      temperature: 0.35,
+      maxTokens: 1200,
+    });
+    return { mode, citations: localHits, markdown: reply, model: settings.ai_model || 'AI' };
+  }
+
+  const settings = getSettingsMap(db);
+  if (!isAiConfigured(settings)) {
+    const err = new Error('尚未配置 AI 接口和 API Key，请先在右上角「设置」中配置后再使用课程 AI 工具。');
+    err.needsConfig = true;
+    throw err;
+  }
+
+  const episodes = db.prepare('SELECT * FROM course_episodes WHERE course_id = ? ORDER BY ep_index ASC').all(courseId);
+  const activeEp = episodes.find((e) => e.ep_index === epIndex) || episodes[0] || null;
+  const allNotes = db.prepare('SELECT ep_index, timestamp_sec, timestamp_label, content, tag FROM course_notes WHERE course_id = ? ORDER BY ep_index ASC, timestamp_sec ASC').all(courseId);
+  const epNotes = allNotes.filter((n) => (n.ep_index || 1) === epIndex);
+  const subRow = db.prepare('SELECT cues_json, raw_text FROM course_subtitles WHERE course_id = ? AND ep_index = ? ORDER BY id DESC LIMIT 1').get(courseId, epIndex);
+  let cues = [];
+  if (subRow?.cues_json) {
+    try { cues = JSON.parse(subRow.cues_json); } catch { cues = []; }
+  }
+
+  const formatCuesSlice = (list, maxChars = 6500) => {
+    const out = [];
+    let len = 0;
+    for (const c of list) {
+      const line = `[${fmtSec(c.start)}] ${c.text}`;
+      if (len + line.length > maxChars) break;
+      out.push(line);
+      len += line.length + 1;
+    }
+    return out.join('\n');
+  };
+
+  const baseCtx = [
+    `课程：《${course.title}》（${course.platform} · ${course.category}）`,
+    activeEp ? `当前小节：P${activeEp.ep_index} ${activeEp.title}` : `当前小节：P${epIndex}`,
+    durationSec > 0 ? `本集总时长：${fmtSec(durationSec)}（${Math.round(durationSec)} 秒）` : '',
+    epNotes.length ? `本集笔记：\n${epNotes.map((n) => `- [${n.timestamp_label}] (${n.tag}) ${n.content}`).join('\n')}` : '',
+    cues.length ? `本集带时间戳字幕：\n${formatCuesSlice(cues)}` : (subRow?.raw_text ? `本集字幕文本：\n${subRow.raw_text.slice(0, 5000)}` : ''),
+  ].filter(Boolean).join('\n\n');
+
+  // Mode 8: OCR Board / PPT Formula -> LaTeX & Code
+  if (mode === 'ocr_latex') {
+    if (!imageData) throw new Error('未能获取到视频画面截图，请确保视频已开始加载后再试');
+    const reply = await callChatCompletions({
+      baseUrl: settings.ai_base_url,
+      apiKey: settings.ai_api_key,
+      model: settings.ai_model,
+      messages: [
+        {
+          role: 'system',
+          content: '你是顶尖的学术板书/PPT OCR 与公式识别专家。请精准识别图片中的数学公式、定理、图表要点或代码。要求：1. 所有公式必须输出标准可渲染的 LaTeX（行内用 `$...$`，独立公式用 `$$...$$`）；2. 如果有代码请用对应语言的 Markdown 代码块；3. 简要补充 1-2 句公式含义解释。',
+        },
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: `请识别这张课程画面（《${course.title}》P${epIndex} · ${fmtSec(currentSec)}）中的所有公式、板书或代码，转为清晰的 LaTeX/Markdown 源码：` },
+            { type: 'image_url', image_url: { url: imageData } },
+          ],
+        },
+      ],
+      temperature: 0.2,
+      maxTokens: 1400,
+    });
+    return { mode, markdown: reply, model: settings.ai_model || 'AI' };
+  }
+
+  // Mode 7: Chapter Outline + Mermaid Mindmap
+  if (mode === 'mindmap') {
+    const reply = await callChatCompletions({
+      baseUrl: settings.ai_base_url,
+      apiKey: settings.ai_api_key,
+      model: settings.ai_model,
+      messages: [
+        {
+          role: 'system',
+          content: '你是专业的课程知识架构师。请根据课程字幕、笔记与小节信息，生成：1）一份结构化「章节核心大纲」（用 Markdown 标题与要点，公式用 LaTeX）；2）一个标准 Mermaid 流程图思维导图（必须使用 ```mermaid 和 `flowchart LR` 或 `flowchart TD` 语法，节点文字用双引号包裹避免括号语法报错）。',
+        },
+        { role: 'user', content: `请为以下课程内容生成章节大纲与 Mermaid 思维导图：\n\n${baseCtx}` },
+      ],
+      temperature: 0.4,
+      maxTokens: 1600,
+    });
+    const m = reply.match(/```mermaid\s*([\s\S]*?)```/i);
+    return {
+      mode,
+      markdown: reply,
+      mermaidCode: m ? m[1].trim() : '',
+      model: settings.ai_model || 'AI',
+    };
+  }
+
+  // Mode 9: Active Recall Quiz (Structured JSON)
+  if (mode === 'quiz') {
+    const raw = await callChatCompletions({
+      baseUrl: settings.ai_base_url,
+      apiKey: settings.ai_api_key,
+      model: settings.ai_model,
+      messages: [
+        {
+          role: 'system',
+          content: '你是严谨的课程随堂测验出题官。请严格只输出 JSON 数组（不要输出多余解释），包含 3 道检验理解的选择题，每项结构：{"question":"题干（可用 $LaTeX$）","options":["A. ...","B. ...","C. ...","D. ..."],"answer":"A","explanation":"简明解析"}。',
+        },
+        { role: 'user', content: `请围绕以下本节课程内容出 3 道高质量随堂测验题：\n\n${baseCtx}` },
+      ],
+      temperature: 0.45,
+      maxTokens: 1400,
+    });
+    let questions = [];
+    try {
+      const jsonMatch = raw.match(/\[[\s\S]*\]/);
+      questions = JSON.parse(jsonMatch ? jsonMatch[0] : raw);
+      if (!Array.isArray(questions)) questions = [];
+    } catch {
+      questions = [];
+    }
+    return { mode, questions, raw, model: settings.ai_model || 'AI' };
+  }
+
+  // Mode 10: Timeline Knowledge Segments (Structured JSON + persisted on episode)
+  if (mode === 'segments') {
+    const raw = await callChatCompletions({
+      baseUrl: settings.ai_base_url,
+      apiKey: settings.ai_api_key,
+      model: settings.ai_model,
+      messages: [
+        {
+          role: 'system',
+          content: '你是课程时间轴剪辑师。请根据字幕、笔记与总时长，提炼 4 到 7 个关键知识点分段气泡，严格只输出 JSON 数组，每项格式：{"time_sec": 120, "label": "4-10字核心主题", "summary": "一句话要点"}，按 time_sec 升序排列。',
+        },
+        { role: 'user', content: `请为这节课生成时间轴知识点分段：\n\n${baseCtx}` },
+      ],
+      temperature: 0.35,
+      maxTokens: 1000,
+    });
+    let segments = [];
+    try {
+      const jsonMatch = raw.match(/\[[\s\S]*\]/);
+      const parsed = JSON.parse(jsonMatch ? jsonMatch[0] : raw);
+      if (Array.isArray(parsed)) {
+        segments = parsed
+          .map((x) => ({
+            time_sec: Math.max(0, Math.round(Number(x.time_sec) || 0)),
+            label: String(x.label || '知识点').trim().slice(0, 24),
+            summary: String(x.summary || '').trim().slice(0, 120),
+          }))
+          .sort((a, b) => a.time_sec - b.time_sec);
+      }
+    } catch {
+      segments = [];
+    }
+    if (activeEp && segments.length > 0) {
+      db.prepare('UPDATE course_episodes SET segments_json = ? WHERE id = ?').run(JSON.stringify(segments), activeEp.id);
+    }
+    return { mode, segments, model: settings.ai_model || 'AI' };
+  }
+
+  // Mode 11: "Didn't Understand Here" -> 2-minute subtitle window + frame re-explain
+  if (mode === 'reexplain') {
+    const winStart = Math.max(0, currentSec - 120);
+    const winEnd = currentSec + 30;
+    const nearbyCues = cues.filter((c) => c.start >= winStart && c.start <= winEnd);
+    const nearbyText = nearbyCues.length
+      ? formatCuesSlice(nearbyCues, 3000)
+      : '（当前集未导入字幕，请结合视频截帧与课程上下文进行通俗讲解）';
+
+    const promptText = [
+      `用户在《${course.title}》P${epIndex} 的 **${fmtSec(currentSec)}** 处点击了「这里没听懂」！`,
+      `过去 2 分钟的讲解字幕（${fmtSec(winStart)} - ${fmtSec(winEnd)}）：`,
+      nearbyText,
+      '',
+      '请用最通俗的大白话 + 一个直观的生活/几何类比 + 拆成 3 个小步骤把这里重新讲明白；如果有数学公式请用 LaTeX 写出每一步怎么推出来的。',
+    ].join('\n');
+
+    const userMsg = imageData
+      ? {
+          role: 'user',
+          content: [
+            { type: 'text', text: promptText },
+            { type: 'image_url', image_url: { url: imageData } },
+          ],
+        }
+      : { role: 'user', content: promptText };
+
+    const reply = await callChatCompletions({
+      baseUrl: settings.ai_base_url,
+      apiKey: settings.ai_api_key,
+      model: settings.ai_model,
+      messages: [
+        { role: 'system', content: '你是极擅长费曼学习法的耐心导师，专门把难懂的网课片段讲成一听就懂的大白话。' },
+        userMsg,
+      ],
+      temperature: 0.5,
+      maxTokens: 1400,
+    });
+    return { mode, markdown: reply, timestamp_label: fmtSec(currentSec), model: settings.ai_model || 'AI' };
+  }
+
+  // Mode 13: "3-Minute Pre-Exam Quick Review Guide"
+  if (mode === 'study_guide') {
+    const allNotesText = allNotes.length
+      ? allNotes.map((n) => `- [P${n.ep_index} · ${n.timestamp_label}] (${n.tag}) ${n.content}`).join('\n').slice(0, 7000)
+      : '（暂未记录笔记，请结合课程目录与当前字幕生成速览复盘）';
+    const epListText = episodes.map((e) => `P${e.ep_index}: ${e.title}`).join('；').slice(0, 2000);
+    const reply = await callChatCompletions({
+      baseUrl: settings.ai_base_url,
+      apiKey: settings.ai_api_key,
+      model: settings.ai_model,
+      messages: [
+        {
+          role: 'system',
+          content: '你是高效的考前复习教练。请将整门课的笔记、目录与字幕浓缩为一篇「3 分钟考前速览讲稿」，包含：1. 一句话核心主线；2. 核心概念与公式速查表（Markdown 表格 + LaTeX）；3. 高频易错点清单；4. 一段适合朗读/通勤听的 300 字口语化复盘总结。',
+        },
+        {
+          role: 'user',
+          content: `课程：《${course.title}》\n分集目录：${epListText}\n全部课程笔记：\n${allNotesText}`,
+        },
+      ],
+      temperature: 0.4,
+      maxTokens: 1800,
+    });
+    return { mode, markdown: reply, model: settings.ai_model || 'AI' };
+  }
+
+  throw new Error(`不支持的课程 AI 工具模式: ${mode}`);
+}

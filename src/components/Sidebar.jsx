@@ -3,6 +3,7 @@ import {
   LayoutGrid,
   CheckSquare,
   Library,
+  PlayCircle,
   FolderOpen,
   BookOpen,
   Target,
@@ -27,6 +28,7 @@ export default function Sidebar({
   backingUp,
   tasksCount,
   booksCount,
+  coursesCount = 0,
   filesCount,
   notesCount,
   folders,
@@ -71,6 +73,7 @@ export default function Sidebar({
     { id: 'overview', icon: LayoutGrid, title: '工作台总览（含每日要闻）', action: () => onSelectTab('overview') },
     { id: 'tasks', icon: CheckSquare, title: '任务清单', action: () => onSelectTab('tasks') },
     { id: 'bookshelf', icon: Library, title: '我的书库（书架）', action: () => onSelectTab('bookshelf') },
+    { id: 'courses', icon: PlayCircle, title: '在线课程（本地视频 / B站 / 网课）', action: () => onSelectTab('courses') },
     { id: 'files', icon: FolderOpen, title: '文件资料库（上传与预览）', action: () => onSelectTab('files') },
     { id: 'knowledge', icon: BookOpen, title: '我的知识库（Markdown 笔记）', action: () => onSelectTab('knowledge') },
     { id: 'goals', icon: Target, title: '目标管理 (OKR)', action: () => onSelectTab('goals') },
@@ -360,6 +363,26 @@ export default function Sidebar({
                 ))}
               </div>
             </div>
+
+            {/* 在线课程 (Online Courses) */}
+            <button
+              type="button"
+              onClick={() => handleNav(() => onSelectTab('courses'))}
+              className="w-full text-left px-2 py-1.5 rounded-lg flex items-center justify-between cursor-pointer hover:opacity-85"
+              style={
+                activeTab === 'courses'
+                  ? { backgroundColor: 'var(--desk-accent-soft)', color: 'var(--desk-accent-strong)', fontWeight: 600 }
+                  : { color: 'var(--desk-text)' }
+              }
+            >
+              <span className="flex items-center gap-1.5">
+                <PlayCircle className="w-3.5 h-3.5" />
+                <span>在线课程</span>
+              </span>
+              <span className="px-1.5 rounded font-medium" style={{ backgroundColor: 'var(--desk-accent-soft)', color: 'var(--desk-accent-strong)' }}>
+                {coursesCount}
+              </span>
+            </button>
 
             {/* 03 Knowledge Base */}
             <div className="space-y-0.5">

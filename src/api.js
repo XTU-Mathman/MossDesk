@@ -65,8 +65,61 @@ export const api = {
   translateBookText: (bookId, payload) => request(`/api/books/${bookId}/translate`, { method: 'POST', body: JSON.stringify(payload) }),
   generateBookStudyCard: (bookId, payload) => request(`/api/books/${bookId}/study-card`, { method: 'POST', body: JSON.stringify(payload) }),
 
-  async uploadFile(file, { moduleName = '科研', category = 'auto' } = {}) {
-    const res = await fetch('/api/files', {
+  // Online Courses APIs
+  parseCourseUrl: (url) => request('/api/courses/parse-url', { method: 'POST', body: JSON.stringify({ url }) }),
+  createCourse: (payload) => request('/api/courses', { method: 'POST', body: JSON.stringify(payload) }),
+  updateCourse: (id, patch) => request(`/api/courses/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+  deleteCourse: (id) => request(`/api/courses/${id}`, { method: 'DELETE' }),
+  getCourseDetail: (id) => request(`/api/courses/${id}/detail`),
+  saveCoursePosition: (id, payload) => request(`/api/courses/${id}/position`, { method: 'POST', body: JSON.stringify(payload) }),
+  addCourseEpisode: (courseId, payload) => request(`/api/courses/${courseId}/episodes`, { method: 'POST', body: JSON.stringify(payload) }),
+  updateCourseEpisode: (id, patch) => request(`/api/course-episodes/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+  deleteCourseEpisode: (id) => request(`/api/course-episodes/${id}`, { method: 'DELETE' }),
+  createCourseNote: (courseId, payload) => request(`/api/courses/${courseId}/notes`, { method: 'POST', body: JSON.stringify(payload) }),
+  updateCourseNote: (id, patch) => request(`/api/course-notes/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+  deleteCourseNote: (id) => request(`/api/course-notes/${id}`, { method: 'DELETE' }),
+  exportCourseNotesToKb: (courseId) => request(`/api/courses/${courseId}/export-notes`, { method: 'POST' }),
+  chatCourseAi: (courseId, payload) => request(`/api/courses/${courseId}/ai-chat`, { method: 'POST', body: JSON.stringify(payload) }),
+  clearCourseAiChat: (courseId) => request(`/api/courses/${courseId}/ai-chat`, { method: 'DELETE' }),
+  runCourseAiTool: (courseId, payload) => request(`/api/courses/${courseId}/ai-tool`, { method: 'POST', body: JSON.stringify(payload) }),
+  uploadCourseSubtitle: (courseId, payload) => request(`/api/courses/${courseId}/subtitles`, { method: 'POST', body: JSON.stringify(payload) }),
+  createCourseMistake: (courseId, payload) => request(`/api/courses/${courseId}/mistakes`, { method: 'POST', body: JSON.stringify(payload) }),
+  updateCourseMistake: (id, patch) => request(`/api/course-mistakes/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+  deleteCourseMistake: (id) => request(`/api/course-mistakes/${id}`, { method: 'DELETE' }),
+  importCourseFolder: (payload) => request('/api/courses/import-folder', { method: 'POST', body: JSON.stringify(payload) }),
+  createCourseStudyPlan: (courseId, payload) => request(`/api/courses/${courseId}/study-plan`, { method: 'POST', body: JSON.stringify(payload) }),
+  getEpisodeStreamUrl: (epId) => `/api/course-episodes/${epId}/stream`,
+
+  uploadFile(file, { moduleName = '科研', category = 'auto', onProgress } = {}) {
+    if (typeof onProgress === 'function' && typeof XMLHttpRequest !== 'undefined') {
+      return new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', '/api/files');
+        xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
+        xhr.setRequestHeader('x-filename', encodeURIComponent(file.name));
+        xhr.setRequestHeader('x-module', encodeURIComponent(moduleName));
+        xhr.setRequestHeader('x-category', encodeURIComponent(category));
+        xhr.setRequestHeader('x-mime', file.type || 'application/octet-stream');
+        xhr.upload.onprogress = (ev) => {
+          if (ev.lengthComputable) {
+            onProgress(Math.min(99, Math.round((ev.loaded / ev.total) * 100)));
+          }
+        };
+        xhr.onload = () => {
+          let data = {};
+          try { data = JSON.parse(xhr.responseText || '{}'); } catch { /* ignore */ }
+          if (xhr.status >= 200 && xhr.status < 300) {
+            onProgress(100);
+            resolve(data);
+          } else {
+            reject(new Error(data.error || `文件上传失败 (${xhr.status})`));
+          }
+        };
+        xhr.onerror = () => reject(new Error('网络错误，文件上传失败'));
+        xhr.send(file);
+      });
+    }
+    return fetch('/api/files', {
       method: 'POST',
       headers: {
         'Content-Type': file.type || 'application/octet-stream',
@@ -76,10 +129,11 @@ export const api = {
         'x-mime': file.type || 'application/octet-stream',
       },
       body: file,
+    }).then(async (res) => {
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || '文件上传失败');
+      return data;
     });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || '文件上传失败');
-    return data;
   },
   updateFile: (id, patch) => request(`/api/files/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
   deleteFile: (id) => request(`/api/files/${id}`, { method: 'DELETE' }),

@@ -14,6 +14,7 @@ import HeatmapCard from './components/HeatmapCard.jsx';
 import AiReviewCard from './components/AiReviewCard.jsx';
 import FileVaultView from './components/FileVaultView.jsx';
 import BookshelfView from './components/BookshelfView.jsx';
+import CoursesView from './components/CoursesView.jsx';
 import BookReaderModal from './components/BookReaderModal.jsx';
 import KnowledgeView from './components/KnowledgeView.jsx';
 import GoalsView from './components/GoalsView.jsx';
@@ -31,6 +32,7 @@ export default function App() {
   const [preselectedFileId, setPreselectedFileId] = useState(null);
   const [previewFile, setPreviewFile] = useState(null);
   const [quickReaderBook, setQuickReaderBook] = useState(null);
+  const [pendingCourseJump, setPendingCourseJump] = useState(null);
 
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [aiDrawerOpen, setAiDrawerOpen] = useState(false);
@@ -492,6 +494,7 @@ export default function App() {
           backingUp={backingUp}
           tasksCount={data.tasks.length}
           booksCount={(data.books || []).length}
+          coursesCount={(data.courses || []).length}
           filesCount={data.files.length}
           notesCount={data.notes.length}
           folders={folders}
@@ -531,6 +534,7 @@ export default function App() {
                 { id: 'overview', label: '总览' },
                 { id: 'tasks', label: `✅ 任务清单 (${data.tasks.length})` },
                 { id: 'bookshelf', label: `📚 我的书库 (${(data.books || []).length})` },
+                { id: 'courses', label: `🎓 在线课程 (${(data.courses || []).length})` },
                 { id: 'research', label: '🔬 科研' },
                 { id: 'reading', label: '📖 阅读' },
                 { id: 'fitness', label: '🏃 健身' },
@@ -623,6 +627,19 @@ export default function App() {
               onNotify={showToast}
               onOpenAiSettings={() => { setSettingsTab('ai'); setSettingsOpen(true); }}
             />
+          ) : activeTab === 'courses' ? (
+            <CoursesView
+              courses={data.courses || []}
+              savedCategories={data.settings?.course_categories || ''}
+              onSaveCategories={(list) => handleSaveSettings({ course_categories: JSON.stringify(list) })}
+              aiConfigured={data.aiConfigured}
+              aiModel={data.settings?.ai_model}
+              externalCourseJump={pendingCourseJump}
+              onClearExternalJump={() => setPendingCourseJump(null)}
+              onRefreshAll={() => refreshAll(data?.heatmap?.year, data?.heatmap?.month)}
+              onNotify={showToast}
+              onOpenAiSettings={() => { setSettingsTab('ai'); setSettingsOpen(true); }}
+            />
           ) : activeTab === 'files' ? (
             <FileVaultView
               files={data.files}
@@ -661,6 +678,15 @@ export default function App() {
                   return;
                 }
                 setQuickReaderBook({ ...targetBook, _jump: { ratio, page, chapter } });
+              }}
+              onOpenCourseBacklink={({ courseId, ep, sec }) => {
+                const targetCourse = (data.courses || []).find((c) => c.id === courseId);
+                if (!targetCourse) {
+                  showToast('未找到对应的在线课程（可能已被移除）');
+                  return;
+                }
+                setPendingCourseJump({ courseId, ep, sec, ts: Date.now() });
+                setActiveTab('courses');
               }}
             />
           ) : activeTab === 'goals' ? (

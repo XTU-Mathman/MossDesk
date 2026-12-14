@@ -30,6 +30,9 @@ export function detectFileCategory(filename, mimeType = '') {
   const mime = String(mimeType || '').toLowerCase();
   if (ext === '.pdf' || mime === 'application/pdf') return 'pdf';
   if (['.epub', '.mobi', '.azw3', '.djvu'].includes(ext)) return 'ebook';
+  if (mime.startsWith('video/') || ['.mp4', '.webm', '.mkv', '.mov', '.m4v', '.ogv', '.avi'].includes(ext)) {
+    return 'video';
+  }
   if (mime.startsWith('image/') || ['.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp', '.svg'].includes(ext)) {
     return 'image';
   }
@@ -66,6 +69,13 @@ export function guessMimeType(filename) {
     '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
     '.epub': 'application/epub+zip',
+    '.mp4': 'video/mp4',
+    '.m4v': 'video/mp4',
+    '.webm': 'video/webm',
+    '.mkv': 'video/x-matroska',
+    '.mov': 'video/quicktime',
+    '.ogv': 'video/ogg',
+    '.avi': 'video/x-msvideo',
   };
   return map[ext] || 'application/octet-stream';
 }
@@ -206,13 +216,20 @@ export function buildExportBundle(db) {
   return {
     exportedAt: new Date().toISOString(),
     app: 'MossDesk',
-    version: '0.2.0',
+    version: '0.3.0',
     goals: db.prepare('SELECT * FROM goals ORDER BY id ASC').all(),
     tasks: db.prepare('SELECT * FROM tasks ORDER BY due_date DESC, id DESC').all(),
     reading: db.prepare('SELECT * FROM reading ORDER BY id ASC').all(),
     book_bookmarks: db.prepare('SELECT * FROM book_bookmarks ORDER BY id DESC').all(),
     book_notes: db.prepare('SELECT * FROM book_notes ORDER BY id DESC').all(),
     book_ai_messages: db.prepare('SELECT * FROM book_ai_messages ORDER BY id ASC').all(),
+    courses: db.prepare('SELECT * FROM courses ORDER BY id ASC').all(),
+    course_episodes: db.prepare('SELECT * FROM course_episodes ORDER BY id ASC').all(),
+    course_notes: db.prepare('SELECT * FROM course_notes ORDER BY id DESC').all(),
+    course_subtitles: db.prepare('SELECT * FROM course_subtitles ORDER BY id ASC').all(),
+    course_mistakes: db.prepare('SELECT * FROM course_mistakes ORDER BY id DESC').all(),
+    course_ai_messages: db.prepare('SELECT * FROM course_ai_messages ORDER BY id ASC').all(),
+    course_study_logs: db.prepare('SELECT * FROM course_study_logs ORDER BY study_date DESC').all(),
     files: db.prepare('SELECT * FROM files ORDER BY id DESC').all(),
     notes: db.prepare('SELECT * FROM notes ORDER BY updated_at DESC').all(),
     ai_reviews: db.prepare('SELECT * FROM ai_reviews ORDER BY id DESC').all(),

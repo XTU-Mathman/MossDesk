@@ -10,6 +10,7 @@ export default function KnowledgeView({
   onUpdateNote,
   onDeleteNote,
   onOpenBookBacklink,
+  onOpenCourseBacklink,
 }) {
   const folders = useMemo(() => {
     const set = new Set(notes.map((n) => n.folder || '未分类'));
@@ -230,23 +231,39 @@ export default function KnowledgeView({
                   className="p-4 text-xs overflow-y-auto desk-scrollbar md-preview"
                   style={{ backgroundColor: 'var(--desk-card-soft)', color: 'var(--desk-text)' }}
                   onClick={(e) => {
-                    const link = e.target.closest?.('a[href^="mossdesk://book/"]');
-                    if (!link) return;
-                    e.preventDefault();
-                    try {
-                      const href = link.getAttribute('href') || '';
-                      const m = href.match(/^mossdesk:\/\/book\/(\d+)(?:\?(.*))?$/);
-                      if (m) {
-                        const params = new URLSearchParams(m[2] || '');
-                        onOpenBookBacklink?.({
-                          bookId: Number(m[1]),
-                          ratio: Number(params.get('ratio') || 0),
-                          page: Number(params.get('page') || 0),
-                          chapter: Number(params.get('chapter') || 0),
-                        });
-                      }
-                    } catch {
-                      // ignore malformed backlink
+                    const bookLink = e.target.closest?.('a[href^="mossdesk://book/"]');
+                    if (bookLink) {
+                      e.preventDefault();
+                      try {
+                        const href = bookLink.getAttribute('href') || '';
+                        const m = href.match(/^mossdesk:\/\/book\/(\d+)(?:\?(.*))?$/);
+                        if (m) {
+                          const params = new URLSearchParams(m[2] || '');
+                          onOpenBookBacklink?.({
+                            bookId: Number(m[1]),
+                            ratio: Number(params.get('ratio') || 0),
+                            page: Number(params.get('page') || 0),
+                            chapter: Number(params.get('chapter') || 0),
+                          });
+                        }
+                      } catch { /* ignore */ }
+                      return;
+                    }
+                    const courseLink = e.target.closest?.('a[href^="mossdesk://course/"]');
+                    if (courseLink) {
+                      e.preventDefault();
+                      try {
+                        const href = courseLink.getAttribute('href') || '';
+                        const m = href.match(/^mossdesk:\/\/course\/(\d+)(?:\?(.*))?$/);
+                        if (m) {
+                          const params = new URLSearchParams(m[2] || '');
+                          onOpenCourseBacklink?.({
+                            courseId: Number(m[1]),
+                            ep: Number(params.get('ep') || 1),
+                            sec: Number(params.get('sec') || 0),
+                          });
+                        }
+                      } catch { /* ignore */ }
                     }
                   }}
                   dangerouslySetInnerHTML={{ __html: renderedHtml }}
