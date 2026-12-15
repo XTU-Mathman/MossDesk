@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from './api.js';
 import { MODULES, MODULE_MAP, getWeekBounds, shiftDateStr } from './constants.js';
 import TitleBar from './components/TitleBar.jsx';
@@ -14,16 +14,33 @@ import HeatmapCard from './components/HeatmapCard.jsx';
 import QuickTranslateCard from './components/QuickTranslateCard.jsx';
 import WeeklyStudyChartCard from './components/WeeklyStudyChartCard.jsx';
 import AiReviewCard from './components/AiReviewCard.jsx';
-import FileVaultView from './components/FileVaultView.jsx';
-import BookshelfView from './components/BookshelfView.jsx';
-import CoursesView from './components/CoursesView.jsx';
-import EnglishView from './components/EnglishView.jsx';
-import FocusStudioView from './components/FocusStudioView.jsx';
-import BookReaderModal from './components/BookReaderModal.jsx';
-import TasksGoalsView from './components/TasksGoalsView.jsx';
-import AiDrawer from './components/AiDrawer.jsx';
-import SettingsModal from './components/SettingsModal.jsx';
-import SearchModal from './components/SearchModal.jsx';
+import ErrorBoundary from './components/ErrorBoundary.jsx';
+import { WALLPAPER_PRESETS } from './components/SettingsModal.jsx';
+
+// #8 Route-level React.lazy code splitting + background idle preloading for 0ms tab switch
+const loadFileVault = () => import('./components/FileVaultView.jsx');
+const loadBookshelf = () => import('./components/BookshelfView.jsx');
+const loadCourses = () => import('./components/CoursesView.jsx');
+const loadEnglish = () => import('./components/EnglishView.jsx');
+const loadFocusStudio = () => import('./components/FocusStudioView.jsx');
+const loadTasksGoals = () => import('./components/TasksGoalsView.jsx');
+const loadBookReader = () => import('./components/BookReaderModal.jsx');
+const loadAiDrawer = () => import('./components/AiDrawer.jsx');
+const loadSettingsModal = () => import('./components/SettingsModal.jsx');
+const loadSearchModal = () => import('./components/SearchModal.jsx');
+const loadOnboardingModal = () => import('./components/OnboardingModal.jsx');
+
+const FileVaultView = lazy(loadFileVault);
+const BookshelfView = lazy(loadBookshelf);
+const CoursesView = lazy(loadCourses);
+const EnglishView = lazy(loadEnglish);
+const FocusStudioView = lazy(loadFocusStudio);
+const TasksGoalsView = lazy(loadTasksGoals);
+const BookReaderModal = lazy(loadBookReader);
+const AiDrawer = lazy(loadAiDrawer);
+const SettingsModal = lazy(loadSettingsModal);
+const SearchModal = lazy(loadSearchModal);
+const OnboardingModal = lazy(loadOnboardingModal);
 
 export default function App() {
   const [loading, setLoading] = useState(true);
@@ -53,6 +70,72 @@ export default function App() {
   const [newsLoading, setNewsLoading] = useState(false);
   const [newsRefreshing, setNewsRefreshing] = useState(false);
   const [toast, setToast] = useState(null); // { text, onUndo? }
+  const [wallpaperVersion, setWallpaperVersion] = useState(0);
+  const [nowHour, setNowHour] = useState(() => new Date().getHours());
+  const [onboardingOpen, setOnboardingOpen] = useState(false);
+  const [visitedTabs, setVisitedTabs] = useState(() => ({ overview: true }));
+
+  // Keep visited tabs mounted for instant 0ms tab switching (no remount / no refetch)
+  useEffect(() => {
+    const key = activeTab === 'goals' ? 'tasks' : (['research', 'reading', 'fitness', 'finance'].includes(activeTab) ? 'overview' : activeTab);
+    setVisitedTabs((prev) => (prev[key] ? prev : { ...prev, [key]: true }));
+  }, [activeTab]);
+
+  // #8 Silently warm up all lazy tab chunks after first paint so clicking any tab is instant (0ms)
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      const loaders = [
+        loadTasksGoals,
+        loadFocusStudio,
+        loadBookshelf,
+        loadCourses,
+        loadEnglish,
+        loadFileVault,
+        loadAiDrawer,
+        loadSearchModal,
+      ];
+      loaders.forEach((fn, idx) => {
+        setTimeout(() => { fn().catch(() => {}); }, idx * 90);
+      });
+    }, 450);
+    return () => clearTimeout(timer);
+  }, []);
+
+  // #29 Show 3-step onboarding once for brand-new users
+  useEffect(() => {
+    if (data?.settings && data.settings.onboarding_completed !== '1' && !localStorage.getItem('mossdesk_onboarding_seen')) {
+      setOnboardingOpen(true);
+    }
+  }, [data?.settings?.onboarding_completed]);
+
+  // #26 Trigger native desktop notification for deadlines due today (once per day)
+  useEffect(() => {
+    if (!data?.settings?.deadlines_json || !window.mossDesktop?.notify) return;
+    const todayKey = `mossdesk_dl_notified_${data.today}`;
+    if (localStorage.getItem(todayKey)) return;
+    try {
+      const list = JSON.parse(data.settings.deadlines_json || '[]');
+      const dueToday = list.filter((d) => d.date === data.today);
+      if (dueToday.length > 0) {
+        localStorage.setItem(todayKey, '1');
+        window.mossDesktop.notify('⏰ MossDesk 截止日期提醒', `今日截止：${dueToday.map((d) => d.title).join('、')}`);
+      }
+    } catch { /* ignore */ }
+  }, [data?.settings?.deadlines_json, data?.today]);
+
+  // #4 Check clock every minute for Day/Night Auto Theme Switch
+  useEffect(() => {
+    const iv = setInterval(() => setNowHour(new Date().getHours()), 60000);
+    return () => clearInterval(iv);
+  }, []);
+
+  // #5 Apply UI Scale to root html font-size
+  useEffect(() => {
+    const scale = Number(data?.settings?.ui_scale || 100);
+    const clamped = Number.isFinite(scale) ? Math.max(85, Math.min(115, scale)) : 100;
+    document.documentElement.style.fontSize = `${clamped}%`;
+    return () => { document.documentElement.style.fontSize = ''; };
+  }, [data?.settings?.ui_scale]);
 
   const showToast = useCallback((msg, optsOrFlag) => {
     const onUndo = optsOrFlag && typeof optsOrFlag === 'object' ? optsOrFlag.onUndo : null;
@@ -653,7 +736,23 @@ export default function App() {
     );
   }
 
-  const theme = data.settings?.theme || 'matcha';
+  const autoDayNight = data.settings?.auto_day_night === '1';
+  const isDaytime = nowHour >= 7 && nowHour < 19;
+  const theme = autoDayNight
+    ? (isDaytime ? (data.settings?.day_theme || 'aurora') : (data.settings?.night_theme || 'forest'))
+    : (data.settings?.theme || 'matcha');
+  const fontFamily = data.settings?.font_family || 'system';
+  const windowControlsStyle = data.settings?.window_controls_style || 'windows';
+  const customAccent = /^#[0-9a-fA-F]{6}$/.test(data.settings?.custom_accent || '') ? data.settings.custom_accent : '';
+  const homeLayout = (() => {
+    const def = { news: true, topRow: true, goals: true, bottomRow: true };
+    try { return { ...def, ...JSON.parse(data.settings?.home_layout_json || '{}') }; } catch { return def; }
+  })();
+  const wallpaperPreset = data.settings?.wallpaper_preset || 'none';
+  const wallpaperOpacity = Number(data.settings?.wallpaper_opacity ?? 0.42);
+  const wallpaperBlur = Number(data.settings?.wallpaper_blur ?? 10);
+  const hasWallpaper = wallpaperPreset !== 'none';
+  const presetObj = WALLPAPER_PRESETS.find((w) => w.id === wallpaperPreset);
   const highlightModule = ['research', 'reading', 'fitness', 'finance'].includes(activeTab) ? activeTab : null;
 
   const breadcrumbMap = {
@@ -678,10 +777,39 @@ export default function App() {
   };
 
   return (
-    <div className="desk-app h-screen flex flex-col overflow-hidden" data-theme={theme}>
+    <div
+      className="desk-app h-screen flex flex-col overflow-hidden"
+      data-theme={theme}
+      data-font={fontFamily}
+      data-wallpaper={hasWallpaper ? 'on' : 'off'}
+      style={customAccent ? {
+        '--desk-accent': customAccent,
+        '--desk-accent-strong': `color-mix(in srgb, ${customAccent} 82%, #000000)`,
+        '--desk-accent-soft': `color-mix(in srgb, ${customAccent} 14%, transparent)`,
+      } : undefined}
+    >
+      {/* #1 Full-Bleed Wallpaper & Gaussian Blur Backdrop Layer */}
+      {hasWallpaper && (
+        <div
+          id="mossWallpaperLayer"
+          className="fixed inset-0 pointer-events-none z-0 transition-all duration-500"
+          style={{
+            backgroundImage: wallpaperPreset === 'custom'
+              ? `url("/api/wallpaper?v=${wallpaperVersion}&p=${encodeURIComponent(data.settings?.wallpaper_path || '')}")`
+              : (presetObj?.css || 'none'),
+            backgroundSize: 'cover',
+            backgroundPosition: 'center',
+            opacity: wallpaperOpacity,
+            filter: wallpaperBlur > 0 ? `blur(${wallpaperBlur}px) scale(1.06)` : 'none',
+          }}
+        />
+      )}
+
+      <div className="relative z-10 flex flex-col flex-1 min-h-0 overflow-hidden">
       <TitleBar
         breadcrumb={breadcrumbMap[activeTab] || '00 Home / 工作台'}
         theme={theme}
+        windowControlsStyle={windowControlsStyle}
         onChangeTheme={handleChangeTheme}
         aiConfigured={data.aiConfigured}
         aiModel={data.settings?.ai_model}
@@ -743,12 +871,18 @@ export default function App() {
 
         <main
           id="mossMainCanvas"
-          className={`flex-1 min-w-0 min-h-0 p-2.5 sm:p-3 flex flex-col gap-2.5 desk-scrollbar ${
+          className={`flex-1 min-h-0 min-w-0 p-2.5 sm:p-3 flex flex-col gap-2.5 desk-scrollbar ${
             activeTab === 'overview' || activeTab === 'tasks' || activeTab === 'goals' || activeTab === 'files'
               ? 'overflow-y-auto xl:overflow-hidden'
               : 'overflow-y-auto'
           }`}
         >
+          <ErrorBoundary label={breadcrumbMap[activeTab] || '当前视图'} onReset={() => setActiveTab('overview')}>
+          <Suspense fallback={
+            <div className="flex-1 flex items-center justify-center text-xs" style={{ color: 'var(--desk-muted)' }}>
+              正在加载板块...
+            </div>
+          }>
           {activeTab !== 'tasks' && activeTab !== 'goals' && activeTab !== 'files' && (
             <HeroBanner
               theme={theme}
@@ -764,155 +898,178 @@ export default function App() {
             />
           )}
 
-          {/* Main View Switcher */}
-          {activeTab === 'tasks' || activeTab === 'goals' ? (
-            <TasksGoalsView
-              key={tasksGoalsSubView}
-              tasks={data.tasks}
-              taskSets={data.taskSets || []}
-              taskSetTemplates={data.taskSetTemplates || []}
-              goalSnapshots={data.goalSnapshots || []}
-              modules={customModules}
-              weekTasks={weekTasks}
-              weekBounds={weekBounds}
-              goals={data.goals}
-              files={data.files}
-              focusDate={focusDate || today}
-              today={today}
-              initialSubView={tasksGoalsSubView}
-              preselectedFileId={preselectedFileId}
-              onClearPreselectedFile={() => setPreselectedFileId(null)}
-              onShiftDay={(delta) => setFocusDate(delta === 0 ? today : shiftDateStr(focusDate || today, delta))}
-              onCreateTask={handleCreateTask}
-              onUpdateTask={handleUpdateTask}
-              onToggleTask={handleToggleTask}
-              onDeleteTask={handleDeleteTask}
-              onReorderTasks={handleReorderTasks}
-              onBatchTaskAction={handleBatchTaskAction}
-              onCreateTaskSet={handleCreateTaskSet}
-              onUpdateTaskSet={handleUpdateTaskSet}
-              onDeleteTaskSet={handleDeleteTaskSet}
-              onSaveTaskSetTemplate={handleSaveTaskSetTemplate}
-              onApplyTaskSetTemplate={handleApplyTaskSetTemplate}
-              onDeleteTaskSetTemplate={handleDeleteTaskSetTemplate}
-              onCreateGoalSnapshot={handleCreateGoalSnapshot}
-              onDeleteGoalSnapshot={handleDeleteGoalSnapshot}
-              onPinTaskToDeadline={handlePinTaskToDeadline}
-              onSaveCustomModules={handleSaveCustomModules}
-              onPreviewFileId={openFilePreviewById}
-              onUpdateGoal={handleUpdateGoal}
-              onOpenAiBreakdown={() => { setAiDrawerMode('breakdown'); setAiDrawerOpen(true); }}
-              onGoFiles={() => setActiveTab('files')}
-              onRefreshAll={() => refreshAll(data?.heatmap?.year, data?.heatmap?.month)}
-              onNotify={showToast}
-            />
-          ) : activeTab === 'bookshelf' ? (
-            <BookshelfView
-              key={bookStatusFilter}
-              books={data.books || []}
-              files={data.files}
-              savedCategories={data.settings?.book_categories || ''}
-              onSaveCategories={(list) => handleSaveSettings({ book_categories: JSON.stringify(list) })}
-              aiConfigured={data.aiConfigured}
-              aiModel={data.settings?.ai_model}
-              initialStatusFilter={bookStatusFilter}
-              onCreateBook={handleCreateBook}
-              onUpdateBook={handleUpdateReading}
-              onDeleteBook={handleDeleteBook}
-              onImportBookFile={handleImportBookFile}
-              onRefreshAll={() => refreshAll(data?.heatmap?.year, data?.heatmap?.month)}
-              onNotify={showToast}
-              onOpenAiSettings={() => { setSettingsTab('ai'); setSettingsOpen(true); }}
-            />
-          ) : activeTab === 'courses' ? (
-            <CoursesView
-              courses={data.courses || []}
-              savedCategories={data.settings?.course_categories || ''}
-              onSaveCategories={(list) => handleSaveSettings({ course_categories: JSON.stringify(list) })}
-              aiConfigured={data.aiConfigured}
-              aiModel={data.settings?.ai_model}
-              externalCourseJump={pendingCourseJump}
-              onClearExternalJump={() => setPendingCourseJump(null)}
-              onRefreshAll={() => refreshAll(data?.heatmap?.year, data?.heatmap?.month)}
-              onNotify={showToast}
-              onOpenAiSettings={() => { setSettingsTab('ai'); setSettingsOpen(true); }}
-            />
-          ) : activeTab === 'focus' ? (
-            <FocusStudioView
-              todayTasks={todayTasks}
-              quote={data.settings?.quote}
-              settings={data.settings}
-              onRefreshAll={() => refreshAll(data?.heatmap?.year, data?.heatmap?.month)}
-              onNotify={showToast}
-            />
-          ) : activeTab === 'english' ? (
-            <EnglishView
-              onRefreshAll={() => refreshAll(data?.heatmap?.year, data?.heatmap?.month)}
-              onNotify={showToast}
-              onOpenAiSettings={() => { setSettingsTab('ai'); setSettingsOpen(true); }}
-            />
-          ) : activeTab === 'files' ? (
-            <FileVaultView
-              files={data.files}
-              trashedFiles={data.trashedFiles || []}
-              fileFolders={data.fileFolders || []}
-              savedFileGroups={data.settings?.file_groups_json || ''}
-              onSaveFileGroups={(list) => handleSaveSettings({ file_groups_json: JSON.stringify(list) })}
-              dataDir={data.storageStats?.dataDir}
-              uploading={uploading}
-              summarizingId={summarizingId}
-              previewFile={previewFile}
-              onSetPreviewFile={setPreviewFile}
-              onUploadFiles={handleUploadFiles}
-              onUpdateFile={handleUpdateFile}
-              onDeleteFile={handleDeleteFile}
-              onSummarizeFile={handleSummarizeFile}
-              onRefreshAll={() => refreshAll(data?.heatmap?.year, data?.heatmap?.month)}
-              onNotify={showToast}
-              aiConfigured={data.aiConfigured}
-              aiModel={data.settings?.ai_model || ''}
-              onOpenAiSettings={() => { setSettingsTab('ai'); setSettingsOpen(true); }}
-              onJumpKnowledgeNote={(note) => {
-                if (note?.folder) setSelectedFolder(note.folder);
-              }}
-              onAttachToTask={(fid) => {
-                setPreselectedFileId(fid);
-                setActiveTab('overview');
-                showToast('已选中该文件，可直接填写任务标题并创建');
-              }}
-              initialNoteJump={pendingNoteJump}
-              onClearInitialNoteJump={() => setPendingNoteJump(null)}
-              notes={data.notes}
-              selectedNoteFolder={selectedFolder}
-              onSelectNoteFolder={setSelectedFolder}
-              onCreateNote={handleCreateNote}
-              onUpdateNote={handleUpdateNote}
-              onDeleteNote={handleDeleteNote}
-              onOpenBookBacklink={({ bookId, ratio, page, chapter }) => {
-                const targetBook = (data.books || []).find((b) => b.id === bookId);
-                if (!targetBook) {
-                  showToast('未找到对应的书库书籍（可能已被移出书架）');
-                  return;
-                }
-                if (!targetBook.file_id) {
-                  setActiveTab('bookshelf');
-                  showToast(`《${targetBook.title}》尚未绑定本地电子书文件`);
-                  return;
-                }
-                setQuickReaderBook({ ...targetBook, _jump: { ratio, page, chapter } });
-              }}
-              onOpenCourseBacklink={({ courseId, ep, sec }) => {
-                const targetCourse = (data.courses || []).find((c) => c.id === courseId);
-                if (!targetCourse) {
-                  showToast('未找到对应的在线课程（可能已被移除）');
-                  return;
-                }
-                setPendingCourseJump({ courseId, ep, sec, ts: Date.now() });
-                setActiveTab('courses');
-              }}
-            />
-          ) : (
-            <div className="flex-1 min-h-0 flex flex-col gap-2.5">
+          {/* Keep-Alive Main View Switcher (0ms Instant Switching) */}
+          {visitedTabs.tasks && (
+            <div className={activeTab === 'tasks' || activeTab === 'goals' ? 'flex-1 min-h-0 flex flex-col' : 'hidden'}>
+              <TasksGoalsView
+                key={tasksGoalsSubView}
+                tasks={data.tasks}
+                taskSets={data.taskSets || []}
+                taskSetTemplates={data.taskSetTemplates || []}
+                goalSnapshots={data.goalSnapshots || []}
+                modules={customModules}
+                weekTasks={weekTasks}
+                weekBounds={weekBounds}
+                goals={data.goals}
+                files={data.files}
+                focusDate={focusDate || today}
+                today={today}
+                initialSubView={tasksGoalsSubView}
+                preselectedFileId={preselectedFileId}
+                onClearPreselectedFile={() => setPreselectedFileId(null)}
+                onShiftDay={(delta) => setFocusDate(delta === 0 ? today : shiftDateStr(focusDate || today, delta))}
+                onCreateTask={handleCreateTask}
+                onUpdateTask={handleUpdateTask}
+                onToggleTask={handleToggleTask}
+                onDeleteTask={handleDeleteTask}
+                onReorderTasks={handleReorderTasks}
+                onBatchTaskAction={handleBatchTaskAction}
+                onCreateTaskSet={handleCreateTaskSet}
+                onUpdateTaskSet={handleUpdateTaskSet}
+                onDeleteTaskSet={handleDeleteTaskSet}
+                onSaveTaskSetTemplate={handleSaveTaskSetTemplate}
+                onApplyTaskSetTemplate={handleApplyTaskSetTemplate}
+                onDeleteTaskSetTemplate={handleDeleteTaskSetTemplate}
+                onCreateGoalSnapshot={handleCreateGoalSnapshot}
+                onDeleteGoalSnapshot={handleDeleteGoalSnapshot}
+                onPinTaskToDeadline={handlePinTaskToDeadline}
+                onSaveCustomModules={handleSaveCustomModules}
+                onPreviewFileId={openFilePreviewById}
+                onUpdateGoal={handleUpdateGoal}
+                onOpenAiBreakdown={() => { setAiDrawerMode('breakdown'); setAiDrawerOpen(true); }}
+                onGoFiles={() => setActiveTab('files')}
+                onRefreshAll={() => refreshAll(data?.heatmap?.year, data?.heatmap?.month)}
+                onNotify={showToast}
+              />
+            </div>
+          )}
+
+          {visitedTabs.bookshelf && (
+            <div className={activeTab === 'bookshelf' ? 'flex-1 min-h-0 flex flex-col' : 'hidden'}>
+              <BookshelfView
+                key={bookStatusFilter}
+                books={data.books || []}
+                files={data.files}
+                savedCategories={data.settings?.book_categories || ''}
+                onSaveCategories={(list) => handleSaveSettings({ book_categories: JSON.stringify(list) })}
+                aiConfigured={data.aiConfigured}
+                aiModel={data.settings?.ai_model}
+                initialStatusFilter={bookStatusFilter}
+                onCreateBook={handleCreateBook}
+                onUpdateBook={handleUpdateReading}
+                onDeleteBook={handleDeleteBook}
+                onImportBookFile={handleImportBookFile}
+                onRefreshAll={() => refreshAll(data?.heatmap?.year, data?.heatmap?.month)}
+                onNotify={showToast}
+                onOpenAiSettings={() => { setSettingsTab('ai'); setSettingsOpen(true); }}
+              />
+            </div>
+          )}
+
+          {visitedTabs.courses && (
+            <div className={activeTab === 'courses' ? 'flex-1 min-h-0 flex flex-col' : 'hidden'}>
+              <CoursesView
+                courses={data.courses || []}
+                savedCategories={data.settings?.course_categories || ''}
+                onSaveCategories={(list) => handleSaveSettings({ course_categories: JSON.stringify(list) })}
+                aiConfigured={data.aiConfigured}
+                aiModel={data.settings?.ai_model}
+                externalCourseJump={pendingCourseJump}
+                onClearExternalJump={() => setPendingCourseJump(null)}
+                onRefreshAll={() => refreshAll(data?.heatmap?.year, data?.heatmap?.month)}
+                onNotify={showToast}
+                onOpenAiSettings={() => { setSettingsTab('ai'); setSettingsOpen(true); }}
+              />
+            </div>
+          )}
+
+          {visitedTabs.focus && (
+            <div className={activeTab === 'focus' ? 'flex-1 min-h-0 flex flex-col' : 'hidden'}>
+              <FocusStudioView
+                todayTasks={todayTasks}
+                quote={data.settings?.quote}
+                settings={data.settings}
+                onRefreshAll={() => refreshAll(data?.heatmap?.year, data?.heatmap?.month)}
+                onNotify={showToast}
+              />
+            </div>
+          )}
+
+          {visitedTabs.english && (
+            <div className={activeTab === 'english' ? 'flex-1 min-h-0 flex flex-col' : 'hidden'}>
+              <EnglishView
+                onRefreshAll={() => refreshAll(data?.heatmap?.year, data?.heatmap?.month)}
+                onNotify={showToast}
+                onOpenAiSettings={() => { setSettingsTab('ai'); setSettingsOpen(true); }}
+              />
+            </div>
+          )}
+
+          {visitedTabs.files && (
+            <div className={activeTab === 'files' ? 'flex-1 min-h-0 flex flex-col' : 'hidden'}>
+              <FileVaultView
+                files={data.files}
+                trashedFiles={data.trashedFiles || []}
+                fileFolders={data.fileFolders || []}
+                savedFileGroups={data.settings?.file_groups_json || ''}
+                onSaveFileGroups={(list) => handleSaveSettings({ file_groups_json: JSON.stringify(list) })}
+                dataDir={data.storageStats?.dataDir}
+                uploading={uploading}
+                summarizingId={summarizingId}
+                previewFile={previewFile}
+                onSetPreviewFile={setPreviewFile}
+                onUploadFiles={handleUploadFiles}
+                onUpdateFile={handleUpdateFile}
+                onDeleteFile={handleDeleteFile}
+                onSummarizeFile={handleSummarizeFile}
+                onRefreshAll={() => refreshAll(data?.heatmap?.year, data?.heatmap?.month)}
+                onNotify={showToast}
+                aiConfigured={data.aiConfigured}
+                aiModel={data.settings?.ai_model || ''}
+                onOpenAiSettings={() => { setSettingsTab('ai'); setSettingsOpen(true); }}
+                onJumpKnowledgeNote={(note) => {
+                  if (note?.folder) setSelectedFolder(note.folder);
+                }}
+                onAttachToTask={(fid) => {
+                  setPreselectedFileId(fid);
+                  setActiveTab('overview');
+                  showToast('已选中该文件，可直接填写任务标题并创建');
+                }}
+                initialNoteJump={pendingNoteJump}
+                onClearInitialNoteJump={() => setPendingNoteJump(null)}
+                notes={data.notes}
+                selectedNoteFolder={selectedFolder}
+                onSelectNoteFolder={setSelectedFolder}
+                onCreateNote={handleCreateNote}
+                onUpdateNote={handleUpdateNote}
+                onDeleteNote={handleDeleteNote}
+                onOpenBookBacklink={({ bookId, ratio, page, chapter }) => {
+                  const targetBook = (data.books || []).find((b) => b.id === bookId);
+                  if (!targetBook) {
+                    showToast('未找到对应的书库书籍（可能已被移出书架）');
+                    return;
+                  }
+                  if (!targetBook.file_id) {
+                    setActiveTab('bookshelf');
+                    showToast(`《${targetBook.title}》尚未绑定本地电子书文件`);
+                    return;
+                  }
+                  setQuickReaderBook({ ...targetBook, _jump: { ratio, page, chapter } });
+                }}
+                onOpenCourseBacklink={({ courseId, ep, sec }) => {
+                  const targetCourse = (data.courses || []).find((c) => c.id === courseId);
+                  if (!targetCourse) {
+                    showToast('未找到对应的在线课程（可能已被移除）');
+                    return;
+                  }
+                  setPendingCourseJump({ courseId, ep, sec, ts: Date.now() });
+                  setActiveTab('courses');
+                }}
+              />
+            </div>
+          )}
+
+          <div className={activeTab === 'overview' || Boolean(highlightModule) ? 'flex-1 min-h-0 flex flex-col gap-2.5' : 'hidden'}>
               {highlightModule ? (
                 <FocusBoard
                   tasks={data.tasks}
@@ -924,7 +1081,7 @@ export default function App() {
                   onDeleteTask={handleDeleteTask}
                   onPreviewFileId={openFilePreviewById}
                 />
-              ) : (
+              ) : homeLayout.news ? (
                 <DailyNewsBoard
                   news={data.dailyNews}
                   today={today}
@@ -934,8 +1091,9 @@ export default function App() {
                   onRefresh={handleRefreshNews}
                   onSaveAsTask={handleSaveNewsAsTask}
                 />
-              )}
+              ) : null}
 
+              {homeLayout.topRow && (
               <section className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 shrink-0">
                 <div className="lg:col-span-4 flex flex-col">
                   <TodayTasksCard
@@ -958,14 +1116,18 @@ export default function App() {
                   />
                 </div>
               </section>
+              )}
 
+              {homeLayout.goals && (
               <GoalRings
                 goals={data.goals}
                 tasks={data.tasks}
                 highlightModule={highlightModule}
                 onManageGoals={() => { setTasksGoalsSubView('okr'); setActiveTab('tasks'); }}
               />
+              )}
 
+              {homeLayout.bottomRow && (
               <section className="grid grid-cols-1 xl:grid-cols-12 gap-2.5 flex-1 min-h-[210px]">
                 <div className="xl:col-span-4 min-h-0 flex flex-col gap-2">
                   <div className="flex-[1.25] min-h-0">
@@ -1002,12 +1164,15 @@ export default function App() {
                   />
                 </div>
               </section>
+              )}
             </div>
-          )}
+          </Suspense>
+          </ErrorBoundary>
         </main>
       </div>
 
-      {/* Drawers & Modals */}
+      {/* Drawers & Modals (Lazy-loaded #8) */}
+      <Suspense fallback={null}>
       <AiDrawer
         open={aiDrawerOpen}
         initialMode={aiDrawerMode}
@@ -1030,8 +1195,25 @@ export default function App() {
         storageStats={data.storageStats}
         onClose={() => setSettingsOpen(false)}
         onSaveSettings={handleSaveSettings}
+        onUploadWallpaper={async (file) => {
+          try {
+            const res = await api.uploadWallpaper(file);
+            setWallpaperVersion((v) => v + 1);
+            setData((prev) => ({ ...prev, settings: res.settings }));
+            showToast('🖼️ 自定义壁纸已应用');
+          } catch (err) {
+            showToast(err.message || '壁纸上传失败');
+          }
+        }}
+        onClearWallpaper={async () => {
+          const res = await api.clearWallpaper();
+          setData((prev) => ({ ...prev, settings: res.settings }));
+          showToast('已清除壁纸');
+        }}
         onTestAi={api.testAi}
         onBackupNow={handleBackupNow}
+        onCheckUpdate={api.checkAppUpdate}
+        onOpenOnboarding={() => setOnboardingOpen(true)}
       />
 
       <SearchModal
@@ -1049,6 +1231,13 @@ export default function App() {
           setPendingNoteJump({ id: n.id, folder: n.folder || '全部', ts: Date.now() });
           setActiveTab('files');
         }}
+        onRunCommand={(cmd) => {
+          if (cmd.startsWith('tab:')) setActiveTab(cmd.slice(4));
+          else if (cmd.startsWith('settings:')) { setSettingsTab(cmd.slice(9)); setSettingsOpen(true); }
+          else if (cmd === 'ai:chat') { setAiDrawerMode('chat'); setAiDrawerOpen(true); }
+          else if (cmd === 'backup:now') handleBackupNow();
+          else if (cmd.startsWith('theme:')) handleChangeTheme(cmd.slice(6));
+        }}
       />
 
       {quickReaderBook && (
@@ -1065,12 +1254,34 @@ export default function App() {
         />
       )}
 
-      {/* Toast Notification with 5s Undo (#29) */}
+      <OnboardingModal
+        open={onboardingOpen}
+        currentTheme={theme}
+        onSelectTheme={handleChangeTheme}
+        onComplete={async (patch) => {
+          localStorage.setItem('mossdesk_onboarding_seen', '1');
+          setOnboardingOpen(false);
+          const cleanPatch = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined));
+          await handleSaveSettings(cleanPatch);
+          showToast('🎉 工作台初始化完成，祝学习高效！');
+        }}
+        onOpenAiSettings={() => { setSettingsTab('ai'); setSettingsOpen(true); }}
+      />
+      </Suspense>
+
+      {/* #26 Dynamic Island Toast with Countdown Bar & 5s Undo */}
       {toast && (
         <div
-          className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full shadow-xl border text-xs font-medium flex items-center gap-3"
-          style={{ backgroundColor: 'var(--desk-text)', color: 'var(--desk-card)', borderColor: 'var(--desk-border)' }}
+          key={toast.text}
+          className="toast-island fixed bottom-5 left-1/2 z-[80] px-4 py-2 rounded-full shadow-2xl border text-xs font-medium flex items-center gap-3 overflow-hidden backdrop-blur-xl"
+          style={{
+            backgroundColor: 'color-mix(in srgb, var(--desk-text) 90%, transparent)',
+            color: 'var(--desk-card)',
+            borderColor: 'color-mix(in srgb, var(--desk-accent) 45%, transparent)',
+            '--toast-dur': toast.onUndo ? '5000ms' : '2800ms',
+          }}
         >
+          <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: 'var(--desk-accent)' }} />
           <span>{toast.text}</span>
           {toast.onUndo && (
             <button
@@ -1087,8 +1298,10 @@ export default function App() {
               撤销
             </button>
           )}
+          <div className="toast-bar absolute left-0 right-0 bottom-0 h-[2px]" style={{ backgroundColor: 'var(--desk-accent)' }} />
         </div>
       )}
+      </div>
     </div>
   );
 }

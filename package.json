@@ -1,6 +1,6 @@
 {
   "name": "mossdesk",
-  "version": "0.7.1",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "main": "electron/main.mjs",
@@ -11,7 +11,54 @@
     "build": "vite build",
     "start": "electron .",
     "desktop": "electron .",
-    "start:server": "node server/index.js"
+    "start:server": "node server/index.js",
+    "test": "node scripts/test-suite.mjs",
+    "dist:win": "vite build && electron-builder --win nsis portable"
+  },
+  "build": {
+    "appId": "com.mossdesk.workbench",
+    "productName": "MossDesk",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "server/**/*",
+      "public/**/*",
+      "build/icon.png",
+      "build/icon.ico",
+      "package.json"
+    ],
+    "asarUnpack": [
+      "build/icon.png",
+      "build/icon.ico"
+    ],
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "MossDesk"
+    }
   },
   "dependencies": {
     "highlight.js": "^11.12.0",
@@ -28,6 +75,7 @@
     "@tailwindcss/vite": "^4.1.4",
     "@vitejs/plugin-react": "^4.4.1",
     "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
     "tailwindcss": "^4.1.4",
     "vite": "^6.3.2"
   }

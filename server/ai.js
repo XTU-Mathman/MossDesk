@@ -296,7 +296,7 @@ export async function summarizeFileWithAi(db, dataDir, fileId) {
   return db.prepare('SELECT * FROM files WHERE id = ?').get(fileId);
 }
 
-export async function chatWithAi(db, dataDir, userMessage, history = []) {
+export async function chatWithAi(db, dataDir, userMessage, history = [], sources = { tasks: true, notes: true, files: true }) {
   const settings = getSettingsMap(db);
   if (!isAiConfigured(settings)) {
     const err = new Error('尚未配置 AI API Key。请先点击右上角「设置」配置你的模型接口（支持 DeepSeek、通义千问、Kimi、Gemini 或本地 Ollama）。');
@@ -304,9 +304,33 @@ export async function chatWithAi(db, dataDir, userMessage, history = []) {
     throw err;
   }
 
+  const useTasks = sources?.tasks !== false;
+  const useNotes = sources?.notes !== false;
+  const useFiles = sources?.files !== false;
+  const qTokens = Array.from(new Set(String(userMessage || '').toLowerCase().match(/[\u4e00-\u9fa5]{2,}|[a-z0-9_]{2,}/g) || []));
+
   const metrics = buildWeeklyMetrics(db);
-  const recentFiles = db.prepare('SELECT original_name, module, ai_summary FROM files ORDER BY id DESC LIMIT 6').all();
-  const recentNotes = db.prepare('SELECT folder, title, substr(content, 1, 200) AS snippet FROM notes ORDER BY updated_at DESC LIMIT 5').all();
+  const allFiles = useFiles
+    ? db.prepare("SELECT original_name, module, ai_summary, notes, substr(extracted_text, 1, 600) AS snippet FROM files WHERE COALESCE(deleted_at,'') = '' ORDER BY id DESC LIMIT 30").all()
+    : [];
+  const allNotes = useNotes
+    ? db.prepare('SELECT folder, title, substr(content, 1, 800) AS snippet FROM notes ORDER BY updated_at DESC LIMIT 30').all()
+    : [];
+
+  // Keyword-boosted RAG ranking (#25)
+  const scoreText = (txt) => {
+    if (!qTokens.length) return 0;
+    const low = String(txt || '').toLowerCase();
+    return qTokens.reduce((s, tk) => s + (low.includes(tk) ? 2 : 0), 0);
+  };
+  const topFiles = allFiles
+    .map((f) => ({ ...f, _s: scoreText(`${f.original_name} ${f.ai_summary} ${f.notes} ${f.snippet}`) }))
+    .sort((a, b) => b._s - a._s)
+    .slice(0, 6);
+  const topNotes = allNotes
+    .map((n) => ({ ...n, _s: scoreText(`${n.title} ${n.folder} ${n.snippet}`) }))
+    .sort((a, b) => b._s - a._s)
+    .slice(0, 6);
 
   let currentBookExcerpt = '';
   if (metrics.reading?.file_id && dataDir) {
@@ -324,13 +348,13 @@ export async function chatWithAi(db, dataDir, userMessage, history = []) {
 
   const workspaceContext = [
     `今天是 ${metrics.today}，本周范围 ${metrics.start} ~ ${metrics.end}。`,
-    `本周任务完成情况：${metrics.done}/${metrics.total}（${metrics.rate}%）。`,
-    `当前任务列表：\n${metrics.weekTasks.slice(0, 15).map((t) => `- [${t.done ? '✓' : ' '}] (${t.priority}/${t.module}/${t.due_date}) ${t.title}`).join('\n') || '暂无'}`,
-    `方向目标：\n${metrics.goals.map((g) => `- ${g.module_name}：周目标「${g.week_goal}」(${g.week_pct}%)，阶段目标「${g.stage_goal}」(${g.stage_pct}%)`).join('\n')}`,
+    useTasks ? `本周任务完成情况：${metrics.done}/${metrics.total}（${metrics.rate}%）。` : '',
+    useTasks ? `当前任务列表：\n${metrics.weekTasks.slice(0, 15).map((t) => `- [${t.done ? '✓' : ' '}] (${t.priority}/${t.module}/${t.due_date}) ${t.title}`).join('\n') || '暂无'}` : '',
+    useTasks ? `方向目标：\n${metrics.goals.map((g) => `- ${g.module_name}：周目标「${g.week_goal}」，阶段目标「${g.stage_goal}」`).join('\n')}` : '',
     metrics.reading ? `当前正在阅读：《${metrics.reading.title}》（${metrics.reading.author || '未知作者'}）进度 ${metrics.reading.progress}%` : '',
     currentBookExcerpt ? `当前正在阅读书籍的附近正文片段：\n${currentBookExcerpt}` : '',
-    recentFiles.length ? `本地资料库最近文件：\n${recentFiles.map((f) => `- ${f.original_name} (${f.module})${f.ai_summary ? '：' + f.ai_summary.slice(0, 120) : ''}`).join('\n')}` : '',
-    recentNotes.length ? `知识库最近笔记：\n${recentNotes.map((n) => `- [${n.folder}] ${n.title}`).join('\n')}` : '',
+    topFiles.length ? `相关本地资料库文件（已按关键词检索）：\n${topFiles.map((f) => `- ${f.original_name} (${f.module})${f.ai_summary ? '｜摘要：' + f.ai_summary.slice(0, 160) : f.notes ? '｜备注：' + f.notes.slice(0, 120) : f.snippet ? '｜片段：' + f.snippet.slice(0, 160) : ''}`).join('\n')}` : '',
+    topNotes.length ? `相关知识库笔记（已按关键词检索）：\n${topNotes.map((n) => `- [${n.folder}] ${n.title}：${String(n.snippet || '').replace(/\s+/g, ' ').slice(0, 220)}`).join('\n')}` : '',
   ].filter(Boolean).join('\n\n');
 
   const sanitizedHistory = Array.isArray(history)

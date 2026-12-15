@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Pencil, Check, RefreshCw } from 'lucide-react';
+import AnimatedNumber from './AnimatedNumber.jsx';
 
 const DEFAULT_LEGACY_QUOTE = '坚冰还盖着北海的时候，我看见了怒放的梅花';
 
@@ -89,8 +90,8 @@ export default function HeroBanner({ theme = 'matcha', today = '', quote, onSave
           </defs>
           <rect width="1200" height="180" fill="#071022" />
           <rect width="1200" height="180" fill="url(#cyberGrid)" />
-          <circle cx="960" cy="90" r="78" fill="none" stroke="#22d3ee" strokeWidth="1" strokeDasharray="6 4" opacity="0.38" />
-          <circle cx="960" cy="90" r="48" fill="none" stroke="#f43f5e" strokeWidth="1" opacity="0.32" />
+          <circle className="hero-float" cx="960" cy="90" r="78" fill="none" stroke="#22d3ee" strokeWidth="1" strokeDasharray="6 4" opacity="0.38" />
+          <circle className="hero-float" cx="960" cy="90" r="48" fill="none" stroke="#f43f5e" strokeWidth="1" opacity="0.32" />
           <line x1="0" y1="150" x2="1200" y2="150" stroke="#22d3ee" strokeWidth="1.5" opacity="0.45" />
           <polygon points="360,150 420,90 480,150" fill="none" stroke="#22d3ee" strokeWidth="1" opacity="0.22" />
         </svg>
@@ -112,10 +113,10 @@ export default function HeroBanner({ theme = 'matcha', today = '', quote, onSave
             </linearGradient>
           </defs>
           <rect width="1200" height="180" fill="url(#aur1)" />
-          <path d="M0,115 C240,35 480,175 780,75 C980,15 1100,95 1200,60 L1200,180 L0,180 Z" fill="#ffffff" opacity="0.28" />
-          <circle cx="440" cy="48" r="3" fill="#fff" opacity="0.8" />
-          <circle cx="515" cy="72" r="2" fill="#fff" opacity="0.7" />
-          <circle cx="670" cy="36" r="2.5" fill="#fff" opacity="0.8" />
+          <path className="hero-drift" d="M0,115 C240,35 480,175 780,75 C980,15 1100,95 1200,60 L1200,180 L0,180 Z" fill="#ffffff" opacity="0.28" />
+          <circle className="hero-float" cx="440" cy="48" r="3" fill="#fff" opacity="0.8" />
+          <circle className="hero-float" cx="515" cy="72" r="2" fill="#fff" opacity="0.7" />
+          <circle className="hero-float" cx="670" cy="36" r="2.5" fill="#fff" opacity="0.8" />
         </svg>
       ) : (
         <svg
@@ -132,9 +133,9 @@ export default function HeroBanner({ theme = 'matcha', today = '', quote, onSave
           </defs>
           <rect width="1200" height="180" fill="url(#mossSkyWash)" />
           <path d="M0,128 C210,82 390,140 620,104 C840,68 1010,118 1200,90 L1200,180 L0,180 Z" style={{ fill: 'var(--desk-banner-hill1)', opacity: 0.85 }} />
-          <path d="M0,148 C260,108 500,158 760,122 C960,92 1090,134 1200,118 L1200,180 L0,180 Z" style={{ fill: 'var(--desk-banner-hill2)', opacity: 0.72 }} />
+          <path className="hero-drift" d="M0,148 C260,108 500,158 760,122 C960,92 1090,134 1200,118 L1200,180 L0,180 Z" style={{ fill: 'var(--desk-banner-hill2)', opacity: 0.72 }} />
           <path d="M0,165 C320,138 610,170 920,144 C1060,132 1140,148 1200,140 L1200,180 L0,180 Z" style={{ fill: 'var(--desk-banner-hill3)', opacity: 0.55 }} />
-          <circle cx="480" cy="56" r="46" fill="#ffffff" opacity="0.28" />
+          <circle className="hero-float" cx="480" cy="56" r="46" fill="#ffffff" opacity="0.28" />
           <path d="M-10,152 Q140,112 270,90 T510,46" fill="none" stroke="#6c5b4b" strokeWidth="3" strokeLinecap="round" opacity="0.42" />
           <path d="M195,102 Q245,70 305,58" fill="none" stroke="#6c5b4b" strokeWidth="1.8" strokeLinecap="round" opacity="0.38" />
           <g opacity="0.72">
@@ -213,23 +214,37 @@ export default function HeroBanner({ theme = 'matcha', today = '', quote, onSave
           )}
         </div>
 
-        {/* 4 Compact Frosted KPI Cards */}
+        {/* 4 Compact Frosted KPI Cards (#7 Animated Monospace Metrics) */}
         <div className="grid grid-cols-4 gap-2 shrink-0">
           <div className="desk-glass rounded-xl px-3 py-1.5 min-w-[92px]">
-            <div className="text-xs leading-tight" style={{ color: 'var(--desk-muted)' }}>本周执行率</div>
-            <div className="text-base sm:text-lg font-bold tabular-nums leading-tight mt-0.5">{weeklyRate}%</div>
+            <div className="text-[11px] leading-tight" style={{ color: 'var(--desk-muted)' }}>本周执行率</div>
+            <div
+              className="text-base sm:text-lg font-bold font-mono tabular-nums leading-tight mt-0.5"
+              style={{ color: weeklyRate >= 80 ? 'var(--desk-green-text)' : weeklyRate >= 40 ? 'var(--desk-accent-strong)' : 'var(--desk-text)' }}
+            >
+              <AnimatedNumber value={weeklyRate} />%
+            </div>
           </div>
           <div className="desk-glass rounded-xl px-3 py-1.5 min-w-[92px]">
-            <div className="text-xs leading-tight" style={{ color: 'var(--desk-muted)' }}>已完成任务</div>
-            <div className="text-base sm:text-lg font-bold tabular-nums leading-tight mt-0.5">{weeklyDone}/{weeklyTotal}</div>
+            <div className="text-[11px] leading-tight" style={{ color: 'var(--desk-muted)' }}>已完成任务</div>
+            <div className="text-base sm:text-lg font-bold font-mono tabular-nums leading-tight mt-0.5">
+              <AnimatedNumber value={weeklyDone} />
+              <span className="text-xs font-normal opacity-55">/{weeklyTotal}</span>
+            </div>
           </div>
           <div className="desk-glass rounded-xl px-3 py-1.5 min-w-[92px]">
-            <div className="text-xs leading-tight" style={{ color: 'var(--desk-muted)' }}>今日完成</div>
-            <div className="text-base sm:text-lg font-bold tabular-nums leading-tight mt-0.5">{todayDone}/{todayTotal}</div>
+            <div className="text-[11px] leading-tight" style={{ color: 'var(--desk-muted)' }}>今日完成</div>
+            <div className="text-base sm:text-lg font-bold font-mono tabular-nums leading-tight mt-0.5">
+              <AnimatedNumber value={todayDone} />
+              <span className="text-xs font-normal opacity-55">/{todayTotal}</span>
+            </div>
           </div>
           <div className="desk-glass rounded-xl px-3 py-1.5 min-w-[92px]">
-            <div className="text-xs leading-tight" style={{ color: 'var(--desk-muted)' }}>已记录天数</div>
-            <div className="text-base sm:text-lg font-bold tabular-nums leading-tight mt-0.5">{recordedDays} 天</div>
+            <div className="text-[11px] leading-tight" style={{ color: 'var(--desk-muted)' }}>已记录天数</div>
+            <div className="text-base sm:text-lg font-bold font-mono tabular-nums leading-tight mt-0.5">
+              <AnimatedNumber value={recordedDays} />
+              <span className="text-xs font-normal ml-0.5 opacity-70">天</span>
+            </div>
           </div>
         </div>
       </div>

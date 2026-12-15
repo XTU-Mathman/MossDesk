@@ -126,14 +126,39 @@ export default function ReadingCard({ reading, files, onUpdateReading, onOpenFil
         </div>
       ) : (
         <div className="flex items-center gap-3">
+          {/* #14 Real Book Cover Thumbnail or 3D Book-Spine Mini Cover */}
           <div
-            className="w-14 h-16 rounded-xl shrink-0 flex flex-col items-center justify-center border p-1.5 text-center"
-            style={{ backgroundColor: 'var(--desk-accent-soft)', borderColor: 'var(--desk-border-strong)' }}
+            onClick={() => (reading.file_id ? onOpenFile(reading.file_id) : onGoBookshelf?.())}
+            className="w-14 h-[72px] rounded-lg shrink-0 overflow-hidden relative cursor-pointer transition-transform hover:-translate-y-0.5 hover:scale-[1.03]"
+            style={{
+              boxShadow: '3px 4px 10px -2px rgba(15, 23, 42, 0.22), inset 3px 0 0 rgba(255,255,255,0.22)',
+              background: reading.cover_image
+                ? 'var(--desk-card-soft)'
+                : 'linear-gradient(145deg, var(--desk-accent) 0%, var(--desk-accent-strong) 100%)',
+            }}
+            title={reading.file_id ? '点击打开阅读器' : '前往我的书库'}
           >
-            <BookOpen className="w-5 h-5 mb-0.5" style={{ color: 'var(--desk-accent-strong)' }} />
-            <span className="text-xs font-semibold leading-none" style={{ color: 'var(--desk-accent-strong)' }}>
-              {reading.file_id ? 'PDF' : '阅读'}
-            </span>
+            {reading.cover_image ? (
+              <img
+                src={reading.cover_image}
+                alt={reading.title}
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              <div className="w-full h-full p-1.5 pl-2 flex flex-col justify-between text-left" style={{ color: 'var(--desk-accent-fg)' }}>
+                <span className="text-[9px] font-bold leading-tight line-clamp-3 opacity-95">
+                  {reading.title}
+                </span>
+                <span className="text-[8px] opacity-75 uppercase font-mono">
+                  {reading.file_id ? 'PDF' : 'BOOK'}
+                </span>
+              </div>
+            )}
+            {/* Subtle 3D book spine crease */}
+            <div
+              className="absolute inset-y-0 left-0 w-[5px] pointer-events-none"
+              style={{ background: 'linear-gradient(to right, rgba(0,0,0,0.28), rgba(255,255,255,0.18), transparent)' }}
+            />
           </div>
 
           <div className="flex-1 min-w-0 space-y-1">

@@ -49,6 +49,10 @@ export function initDatabase() {
 
   db.exec(`
     PRAGMA journal_mode = WAL;
+    PRAGMA synchronous = NORMAL;
+    PRAGMA temp_store = MEMORY;
+    PRAGMA cache_size = -16000;
+    PRAGMA mmap_size = 67108864;
     PRAGMA foreign_keys = ON;
 
     CREATE TABLE IF NOT EXISTS files (

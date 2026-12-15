@@ -1,5 +1,47 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import hljs from 'highlight.js';
+import hljs from 'highlight.js/lib/core';
+import javascript from 'highlight.js/lib/languages/javascript';
+import typescript from 'highlight.js/lib/languages/typescript';
+import python from 'highlight.js/lib/languages/python';
+import cLang from 'highlight.js/lib/languages/c';
+import cpp from 'highlight.js/lib/languages/cpp';
+import java from 'highlight.js/lib/languages/java';
+import json from 'highlight.js/lib/languages/json';
+import css from 'highlight.js/lib/languages/css';
+import xml from 'highlight.js/lib/languages/xml';
+import bash from 'highlight.js/lib/languages/bash';
+import sql from 'highlight.js/lib/languages/sql';
+import yaml from 'highlight.js/lib/languages/yaml';
+import go from 'highlight.js/lib/languages/go';
+import rust from 'highlight.js/lib/languages/rust';
+import markdown from 'highlight.js/lib/languages/markdown';
+
+hljs.registerLanguage('js', javascript);
+hljs.registerLanguage('jsx', javascript);
+hljs.registerLanguage('javascript', javascript);
+hljs.registerLanguage('ts', typescript);
+hljs.registerLanguage('tsx', typescript);
+hljs.registerLanguage('typescript', typescript);
+hljs.registerLanguage('py', python);
+hljs.registerLanguage('python', python);
+hljs.registerLanguage('c', cLang);
+hljs.registerLanguage('h', cLang);
+hljs.registerLanguage('cpp', cpp);
+hljs.registerLanguage('hpp', cpp);
+hljs.registerLanguage('java', java);
+hljs.registerLanguage('json', json);
+hljs.registerLanguage('css', css);
+hljs.registerLanguage('scss', css);
+hljs.registerLanguage('html', xml);
+hljs.registerLanguage('xml', xml);
+hljs.registerLanguage('sh', bash);
+hljs.registerLanguage('bash', bash);
+hljs.registerLanguage('sql', sql);
+hljs.registerLanguage('yml', yaml);
+hljs.registerLanguage('yaml', yaml);
+hljs.registerLanguage('go', go);
+hljs.registerLanguage('rs', rust);
+hljs.registerLanguage('md', markdown);
 import {
   BookOpen,
   Check,
@@ -147,7 +189,66 @@ export default function FileVaultView({
   const [noteContentDraft, setNoteContentDraft] = useState('');
   const [noteEditMode, setNoteEditMode] = useState('split'); // 'edit' | 'split' | 'preview'
   const [noteSaving, setNoteSaving] = useState(false);
+  const [slashOpen, setSlashOpen] = useState(false);
+  const [slashIdx, setSlashIdx] = useState(0);
+  const [zipPreview, setZipPreview] = useState(null);
+  const [zipLoading, setZipLoading] = useState(false);
+  const [visibleLimit, setVisibleLimit] = useState(60);
   const noteTextareaRef = useRef(null);
+
+  const SLASH_COMMANDS = [
+    { label: 'H2 二级标题', snippet: '## ' },
+    { label: '表格模板', snippet: '| 列1 | 列2 | 列3 |\n| --- | --- | --- |\n| 内容 | 内容 | 内容 |\n' },
+    { label: '待办清单', snippet: '- [ ] 待办事项 1\n- [ ] 待办事项 2\n' },
+    { label: 'Callout 提示框', snippet: '> **提示**：在这里写下重点总结或注意事项\n' },
+    { label: '折叠详情块', snippet: '<details>\n<summary>点击展开详情</summary>\n\n在这里填写折叠内容...\n</details>\n' },
+    { label: '代码块', snippet: '```python\n# 在这里写代码\n```\n' },
+    { label: 'LaTeX 公式块', snippet: '$$\nE = mc^2\n$$\n' },
+    { label: 'Mermaid 流程图', snippet: '```mermaid\nflowchart LR\n  A[开始] --> B[处理] --> C[完成]\n```\n' },
+  ];
+
+  // #22 Send file to Bookshelf or Online Courses
+  const handleSendToBookshelf = async (f) => {
+    if (!f) return;
+    try {
+      const title = f.original_name.replace(/\.[^.]+$/, '');
+      await api.createBook({ title, author: '本地资料导入', file_id: f.id, status: 'reading' });
+      onRefreshAll?.();
+      onNotify?.(`📚 已将《${title}》加入我的书库`);
+    } catch (err) {
+      onNotify?.(err.message || '发送到书库失败');
+    }
+  };
+
+  const handleSendToCourse = async (f) => {
+    if (!f) return;
+    try {
+      const title = f.original_name.replace(/\.[^.]+$/, '');
+      await api.createCourse({ title, platform: '本地视频', source_type: 'local', file_id: f.id, status: 'learning' });
+      onRefreshAll?.();
+      onNotify?.(`🎬 已将《${title}》加入在线课程`);
+    } catch (err) {
+      onNotify?.(err.message || '发送到课程失败');
+    }
+  };
+
+  const applySlashCommand = (cmd) => {
+    const el = noteTextareaRef.current;
+    setSlashOpen(false);
+    if (!el) return;
+    const pos = el.selectionStart || 0;
+    const before = noteContentDraft.slice(0, pos);
+    const after = noteContentDraft.slice(pos);
+    // Replace the trailing '/' that triggered the menu
+    const replacedBefore = before.endsWith('/') ? before.slice(0, -1) : before;
+    const next = `${replacedBefore}${cmd.snippet}${after}`;
+    setNoteContentDraft(next);
+    requestAnimationFrame(() => {
+      el.focus();
+      const nextPos = replacedBefore.length + cmd.snippet.length;
+      el.setSelectionRange(nextPos, nextPos);
+    });
+  };
 
   useEffect(() => {
     if (initialVaultMode && initialVaultMode !== vaultMode) {
@@ -292,6 +393,37 @@ export default function FileVaultView({
   const [fullOfficeLoading, setFullOfficeLoading] = useState(false);
   const [fullOfficeSheetIdx, setFullOfficeSheetIdx] = useState(0);
   const [fullRawTextMode, setFullRawTextMode] = useState(false);
+
+  // #22 Clipboard Ctrl+V Paste Upload (screenshots & files)
+  useEffect(() => {
+    if (vaultMode !== 'files') return undefined;
+    const onPaste = (e) => {
+      const tag = document.activeElement?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      const items = e.clipboardData?.files;
+      if (items && items.length > 0) {
+        e.preventDefault();
+        onUploadFiles?.(items, uploadModule, navMode === 'folder' ? activeFolderId : 0);
+        onNotify?.(`📋 已从剪贴板粘贴上传 ${items.length} 个文件`);
+      }
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, [vaultMode, uploadModule, navMode, activeFolderId]);
+
+  // #22 Load ZIP archive preview when fullPreviewFile is .zip
+  useEffect(() => {
+    if (!fullPreviewFile || getExt(fullPreviewFile.original_name) !== 'zip') {
+      setZipPreview(null);
+      return;
+    }
+    setZipLoading(true);
+    setZipPreview(null);
+    api.getFileZipPreview(fullPreviewFile.id)
+      .then((res) => setZipPreview(res.preview))
+      .catch((err) => setZipPreview({ error: err.message || 'ZIP 解析失败' }))
+      .finally(() => setZipLoading(false));
+  }, [fullPreviewFile?.id]);
 
   // Drag file to folder (#1)
   const [dragFileId, setDragFileId] = useState(null);
@@ -1176,27 +1308,74 @@ export default function FileVaultView({
                       </button>
                     ))}
                   </div>
-                  <span className="text-[10px] hidden sm:inline" style={{ color: 'var(--desk-muted)' }}>Ctrl+S 保存 · 支持 LaTeX 与双向回链</span>
+                  <span className="text-[10px] hidden sm:inline" style={{ color: 'var(--desk-muted)' }}>输入 / 呼出斜杠命令 · Ctrl+S 保存</span>
                 </div>
               )}
 
-              {/* Editor & Live Preview Canvas */}
-              <div className={`flex-1 min-h-0 grid overflow-hidden ${noteEditMode === 'split' ? 'grid-cols-1 md:grid-cols-2' : 'grid-cols-1'}`}>
+              {/* Editor & Live Preview Canvas (#21 Slash Command Menu) */}
+              <div className={`flex-1 min-h-0 grid overflow-hidden relative ${noteEditMode === 'split' ? 'grid-cols-1 md:grid-cols-2' : 'grid-cols-1'}`}>
                 {(noteEditMode === 'edit' || noteEditMode === 'split') && (
-                  <textarea
-                    ref={noteTextareaRef}
-                    value={noteContentDraft}
-                    onChange={(e) => setNoteContentDraft(e.target.value)}
-                    onKeyDown={(e) => {
-                      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
-                        e.preventDefault();
-                        handleSaveKbNote();
-                      }
-                    }}
-                    placeholder="使用 Markdown 自由书写... 支持 $LaTeX$ 数学公式与代码块，按 Ctrl+S 即时同步落盘 .md"
-                    className="w-full h-full p-5 text-[13px] font-mono leading-7 outline-none resize-none overflow-y-auto desk-scrollbar border-b md:border-b-0 md:border-r"
-                    style={{ backgroundColor: 'var(--desk-card)', borderColor: 'var(--desk-border)', color: 'var(--desk-text)' }}
-                  />
+                  <div className="relative h-full min-h-0 flex flex-col">
+                    <textarea
+                      ref={noteTextareaRef}
+                      value={noteContentDraft}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setNoteContentDraft(val);
+                        const pos = e.target.selectionStart || 0;
+                        const chBefore = val[pos - 1];
+                        const chPrev = pos >= 2 ? val[pos - 2] : '\n';
+                        if (chBefore === '/' && (chPrev === '\n' || chPrev === ' ' || pos === 1)) {
+                          setSlashOpen(true);
+                          setSlashIdx(0);
+                        } else if (slashOpen) {
+                          setSlashOpen(false);
+                        }
+                      }}
+                      onKeyDown={(e) => {
+                        if (slashOpen) {
+                          if (e.key === 'ArrowDown') { e.preventDefault(); setSlashIdx((i) => (i + 1) % SLASH_COMMANDS.length); return; }
+                          if (e.key === 'ArrowUp') { e.preventDefault(); setSlashIdx((i) => (i - 1 + SLASH_COMMANDS.length) % SLASH_COMMANDS.length); return; }
+                          if (e.key === 'Enter') { e.preventDefault(); applySlashCommand(SLASH_COMMANDS[slashIdx]); return; }
+                          if (e.key === 'Escape') { e.preventDefault(); setSlashOpen(false); return; }
+                        }
+                        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+                          e.preventDefault();
+                          handleSaveKbNote();
+                        }
+                      }}
+                      placeholder="使用 Markdown 自由书写... 输入 / 快速插入表格/公式/流程图，按 Ctrl+S 即时保存 .md"
+                      className="w-full h-full p-5 text-[13px] font-mono leading-7 outline-none resize-none overflow-y-auto desk-scrollbar border-b md:border-b-0 md:border-r"
+                      style={{ backgroundColor: 'var(--desk-card)', borderColor: 'var(--desk-border)', color: 'var(--desk-text)' }}
+                    />
+                    {slashOpen && (
+                      <div
+                        className="absolute left-5 bottom-4 z-30 w-64 desk-card rounded-2xl p-1.5 shadow-2xl border text-xs space-y-0.5 view-enter"
+                        style={{ borderColor: 'var(--desk-border-strong)' }}
+                      >
+                        <div className="px-2 py-1 text-[10px] font-bold flex items-center justify-between" style={{ color: 'var(--desk-muted)' }}>
+                          <span>/ 斜杠快捷插入</span>
+                          <span>↑↓ Enter</span>
+                        </div>
+                        {SLASH_COMMANDS.map((cmd, idx) => (
+                          <button
+                            key={cmd.label}
+                            type="button"
+                            onMouseDown={(e) => { e.preventDefault(); applySlashCommand(cmd); }}
+                            onMouseEnter={() => setSlashIdx(idx)}
+                            className="w-full text-left px-2.5 py-1.5 rounded-xl cursor-pointer transition font-medium"
+                            style={
+                              idx === slashIdx
+                                ? { backgroundColor: 'var(--desk-accent)', color: 'var(--desk-accent-fg)' }
+                                : { color: 'var(--desk-text)' }
+                            }
+                          >
+                            {cmd.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 )}
                 {(noteEditMode === 'preview' || noteEditMode === 'split') && (
                   <div
@@ -1488,6 +1667,28 @@ export default function FileVaultView({
                     </div>
                   );
                 }
+                if (getExt(fullPreviewFile.original_name) === 'zip') {
+                  if (zipLoading) return <div className="flex-1 flex items-center justify-center text-xs" style={{ color: 'var(--desk-muted)' }}>正在解析 ZIP 压缩包目录...</div>;
+                  if (zipPreview?.error) return <div className="flex-1 flex items-center justify-center text-xs text-red-500">{zipPreview.error}</div>;
+                  if (zipPreview?.entries) {
+                    return (
+                      <div className="flex-1 overflow-y-auto desk-scrollbar p-4 space-y-2 text-xs">
+                        <div className="flex items-center justify-between px-3 py-2 rounded-xl border" style={{ backgroundColor: 'var(--desk-card)', borderColor: 'var(--desk-border)' }}>
+                          <span className="font-semibold">📦 共 {zipPreview.totalFiles} 个文件 · {zipPreview.totalDirs} 个目录</span>
+                          <span className="tabular-nums" style={{ color: 'var(--desk-muted)' }}>解压后约 {formatBytes(zipPreview.totalUncompressed)}</span>
+                        </div>
+                        <div className="desk-card rounded-xl divide-y overflow-hidden" style={{ borderColor: 'var(--desk-border)' }}>
+                          {zipPreview.entries.map((en) => (
+                            <div key={en.name} className="px-3 py-1.5 flex items-center justify-between gap-2 text-[11px]" style={{ borderColor: 'var(--desk-border)' }}>
+                              <span className="truncate font-mono">{en.isDir ? '📁 ' : '📄 '}{en.name}</span>
+                              {!en.isDir && <span className="tabular-nums shrink-0" style={{ color: 'var(--desk-muted)' }}>{formatBytes(en.size)}</span>}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  }
+                }
                 if (fullPreviewFile.extracted_text) {
                   return (
                     <div className="flex-1 overflow-y-auto desk-scrollbar p-5">
@@ -1696,8 +1897,9 @@ export default function FileVaultView({
               <div>{navMode === 'trash' ? '回收站空空如也' : '当前条件下暂无文件，可拖入任意 PDF / Office / 图片 / 代码 / 音视频'}</div>
             </div>
           ) : viewLayout === 'grid' ? (
+            <div className="space-y-2.5">
             <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2.5">
-              {displayedFiles.map((f) => {
+              {displayedFiles.slice(0, visibleLimit).map((f) => {
                 const kind = getFileKind(f);
                 const isSelected = selectedFile?.id === f.id;
                 const isChecked = selectedIds.includes(f.id);
@@ -1723,6 +1925,7 @@ export default function FileVaultView({
                           src={`/api/files/${f.id}/content`}
                           alt={f.original_name}
                           loading="lazy"
+                          decoding="async"
                           className="w-full h-full object-cover group-hover:scale-105 transition-transform"
                         />
                         <button
@@ -1811,10 +2014,23 @@ export default function FileVaultView({
                 );
               })}
             </div>
+            {displayedFiles.length > visibleLimit && (
+              <div className="text-center pt-1">
+                <button
+                  type="button"
+                  onClick={() => setVisibleLimit((n) => n + 60)}
+                  className="px-4 py-1.5 rounded-xl border text-xs font-medium cursor-pointer hover:opacity-85"
+                  style={{ backgroundColor: 'var(--desk-card-soft)', borderColor: 'var(--desk-border)' }}
+                >
+                  加载更多（已显示 {visibleLimit} / {displayedFiles.length}）
+                </button>
+              </div>
+            )}
+            </div>
           ) : (
-            /* High-Density List View (#5) */
+            /* High-Density List View (#5, #11 Windowed) */
             <div className="space-y-1">
-              {displayedFiles.map((f) => {
+              {displayedFiles.slice(0, visibleLimit).map((f) => {
                 const isSelected = selectedFile?.id === f.id;
                 const isChecked = selectedIds.includes(f.id);
                 const tags = parseTags(f.tags_json);
@@ -2322,6 +2538,28 @@ export default function FileVaultView({
             >
               <Link2 className="w-3 h-3" /> 关联任务
             </button>
+            {['pdf', 'ebook', 'text'].includes(getFileKind(selectedFile)) && (
+              <button
+                type="button"
+                onClick={() => handleSendToBookshelf(selectedFile)}
+                className="inline-flex items-center gap-1 px-2 py-1.5 rounded-xl border cursor-pointer hover:opacity-80"
+                style={{ borderColor: 'var(--desk-border)', backgroundColor: 'var(--desk-card-soft)' }}
+                title="一键将此文件加入我的书库阅读"
+              >
+                📚 发往书库
+              </button>
+            )}
+            {getFileKind(selectedFile) === 'video' && (
+              <button
+                type="button"
+                onClick={() => handleSendToCourse(selectedFile)}
+                className="inline-flex items-center gap-1 px-2 py-1.5 rounded-xl border cursor-pointer hover:opacity-80"
+                style={{ borderColor: 'var(--desk-border)', backgroundColor: 'var(--desk-card-soft)' }}
+                title="一键将此本地视频加入在线课程"
+              >
+                🎬 发往课程
+              </button>
+            )}
             <a
               href={`/api/files/${selectedFile.id}/content?download=1`}
               className="inline-flex items-center gap-1 px-2 py-1.5 rounded-xl border hover:opacity-80"

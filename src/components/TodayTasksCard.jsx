@@ -37,9 +37,13 @@ export default function TodayTasksCard({
 
       <div className="flex-1 min-h-0 overflow-y-auto desk-scrollbar space-y-1.5 max-h-[146px] pr-0.5">
         {todayTasks.length === 0 ? (
-          <div className="h-full min-h-[104px] flex flex-col items-center justify-center text-center gap-1 text-xs" style={{ color: 'var(--desk-muted)' }}>
-            <span className="text-base">✨</span>
-            <span>今日暂无待办，可在左侧快速添加</span>
+          /* #25 Refined Empty State */
+          <div className="h-full min-h-[108px] flex flex-col items-center justify-center text-center gap-1.5 text-xs">
+            <div className="w-9 h-9 rounded-2xl flex items-center justify-center" style={{ backgroundColor: 'var(--desk-accent-soft)', color: 'var(--desk-accent-strong)' }}>
+              <CheckSquare className="w-4 h-4" />
+            </div>
+            <div className="font-medium" style={{ color: 'var(--desk-text)' }}>今日暂无待办，节奏清爽</div>
+            <div className="text-[10px]" style={{ color: 'var(--desk-muted)' }}>在左侧「快速添加任务」即可随时录入</div>
           </div>
         ) : (
           todayTasks.map((task) => {
@@ -52,14 +56,14 @@ export default function TodayTasksCard({
                 key={task.id}
                 type="button"
                 onClick={() => onToggleTask?.(task)}
-                className="w-full text-left flex items-center gap-2 px-2.5 py-1.5 rounded-xl border transition cursor-pointer hover:opacity-90"
+                className="w-full text-left flex items-center gap-2 px-2.5 py-1.5 rounded-xl border transition-all duration-200 cursor-pointer hover:opacity-95"
                 style={{
                   backgroundColor: isDone ? 'transparent' : 'var(--desk-card-soft)',
                   borderColor: 'var(--desk-border)',
                 }}
               >
                 <span
-                  className="w-3.5 h-3.5 rounded border flex items-center justify-center shrink-0 text-[9px] font-bold"
+                  className={`w-3.5 h-3.5 rounded border flex items-center justify-center shrink-0 text-[9px] font-bold transition-colors ${isDone ? 'check-pop' : ''}`}
                   style={{
                     borderColor: isDone ? 'var(--desk-accent)' : 'var(--desk-border-strong)',
                     backgroundColor: isDone ? 'var(--desk-accent)' : 'transparent',

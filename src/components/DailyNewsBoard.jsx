@@ -20,6 +20,7 @@ const COLUMNS = [
     taskModule: 'reading',
     pillBg: 'var(--desk-green-bg)',
     pillColor: 'var(--desk-green-text)',
+    stripeColor: '#e11d48',
   },
   {
     id: 'world',
@@ -29,6 +30,7 @@ const COLUMNS = [
     taskModule: 'reading',
     pillBg: 'var(--desk-amber-bg)',
     pillColor: 'var(--desk-amber-text)',
+    stripeColor: '#0284c7',
   },
   {
     id: 'ai',
@@ -38,6 +40,7 @@ const COLUMNS = [
     taskModule: 'research',
     pillBg: 'var(--desk-accent-soft)',
     pillColor: 'var(--desk-accent-strong)',
+    stripeColor: '#7c3aed',
   },
 ];
 
@@ -138,7 +141,7 @@ export default function DailyNewsBoard({
           </div>
         </div>
 
-        {/* 3 Compact Cards: Top 1 Headline Each */}
+        {/* #12 Magazine Headline Cards: Left Vertical Color Accent + Hover Lift */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
           {COLUMNS.map((col) => {
             const list = news?.items?.[col.id] || [];
@@ -148,8 +151,12 @@ export default function DailyNewsBoard({
                 key={col.id}
                 type="button"
                 onClick={() => openModal('all')}
-                className="group text-left rounded-xl border px-3 py-2 flex flex-col justify-between gap-1.5 min-w-0 cursor-pointer transition hover:opacity-95"
-                style={{ backgroundColor: 'var(--desk-card-soft)', borderColor: 'var(--desk-border)' }}
+                className="group text-left rounded-xl border px-3 py-2 flex flex-col justify-between gap-1.5 min-w-0 cursor-pointer transition-all hover:-translate-y-0.5 hover:shadow-sm relative overflow-hidden"
+                style={{
+                  backgroundColor: 'var(--desk-card-soft)',
+                  borderColor: 'var(--desk-border)',
+                  borderLeft: `3px solid ${col.stripeColor}`,
+                }}
                 title="点击展开完整新闻推送"
               >
                 <div className="flex items-center justify-between gap-2 w-full">

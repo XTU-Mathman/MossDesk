@@ -3,6 +3,9 @@ import crypto from 'node:crypto';
 import JSZip from 'jszip';
 import { computeEnglishSkills, buildSprintTasks } from './englishSkills.js';
 import { parseOfficeFilePreview } from './officePreview.js';
+import { initLogger, writeLog } from './logger.js';
+import { handleSystemRoutes, pruneOldSnapshots } from './routes/system.js';
+import { parseZipPreview } from './routes/zipPreview.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -69,6 +72,25 @@ const DIST_DIR = path.join(PROJECT_ROOT, 'dist');
 
 export function createMossServer() {
   const { db, dbPath, dataDir } = initDatabase();
+  initLogger(dataDir);
+  writeLog('info', 'MossDesk server initialized', `dataDir=${dataDir}`);
+
+  // #14 Automatic Daily Snapshot on first startup each day + 14-snapshot rolling retention
+  if (process.env.MOSSDESK_DISABLE_AUTO_NEWS !== '1') {
+    try {
+      const settings = getSettingsMap(db);
+      const today = getTodayStr();
+      const lastSnapDate = String(settings.last_backup_at || '').slice(0, 10);
+      if (lastSnapDate !== today) {
+        const snap = createBackupSnapshot(db, dbPath, dataDir, settings.backup_dir || '');
+        setSettingsMap(db, { last_backup_at: snap.createdAt });
+        pruneOldSnapshots(dataDir, 14);
+        writeLog('info', 'Auto daily snapshot created', snap.createdAt);
+      }
+    } catch (err) {
+      writeLog('warn', 'Auto daily snapshot skipped', err.message);
+    }
+  }
 
   function sendJson(res, statusCode, payload) {
     const body = JSON.stringify(payload);
@@ -165,8 +187,22 @@ export function createMossServer() {
       LEFT JOIN files f ON c.file_id = f.id
       ORDER BY c.is_pinned DESC, CASE c.status WHEN 'learning' THEN 0 WHEN 'want' THEN 1 ELSE 2 END, c.updated_at DESC, c.id DESC
     `).all();
-    const files = db.prepare("SELECT * FROM files WHERE COALESCE(deleted_at, '') = '' ORDER BY is_starred DESC, id DESC").all();
-    const trashedFiles = db.prepare("SELECT * FROM files WHERE COALESCE(deleted_at, '') != '' ORDER BY deleted_at DESC, id DESC").all();
+    const files = db.prepare(`
+      SELECT id, original_name, stored_name, rel_path, category, module, mime_type, size_bytes,
+             substr(COALESCE(extracted_text, ''), 1, 6000) AS extracted_text,
+             ai_summary, folder_id, tags_json, is_starred, notes, deleted_at, sha256, last_opened_at, created_at
+      FROM files
+      WHERE COALESCE(deleted_at, '') = ''
+      ORDER BY is_starred DESC, id DESC
+    `).all();
+    const trashedFiles = db.prepare(`
+      SELECT id, original_name, stored_name, rel_path, category, module, mime_type, size_bytes,
+             '' AS extracted_text,
+             ai_summary, folder_id, tags_json, is_starred, notes, deleted_at, sha256, last_opened_at, created_at
+      FROM files
+      WHERE COALESCE(deleted_at, '') != ''
+      ORDER BY deleted_at DESC, id DESC
+    `).all();
     const fileFolders = db.prepare('SELECT * FROM file_folders ORDER BY id ASC').all();
     const notes = db.prepare('SELECT * FROM notes ORDER BY updated_at DESC, id DESC').all();
     const latestReview = db.prepare('SELECT * FROM ai_reviews ORDER BY id DESC LIMIT 1').get() || null;
@@ -306,6 +342,11 @@ export function createMossServer() {
     const method = req.method || 'GET';
 
     try {
+      // --- System Routes (#4 Update Check & #12 Diagnostic Logs) ---
+      if (await handleSystemRoutes({ req, res, pathname, method, projectRoot: PROJECT_ROOT, dataDir, sendJson })) {
+        return;
+      }
+
       // --- Bootstrap & Heatmap ---
       if (method === 'GET' && pathname === '/api/bootstrap') {
         return sendJson(res, 200, getBootstrapPayload(urlObj));
@@ -2435,6 +2476,11 @@ export function createMossServer() {
           'english_target_exam', 'english_target_score', 'english_exam_date', 'english_daily_goal',
           'deadlines_json', 'custom_modules_json',
           'focus_weekly_goal_hours', 'focus_contract_title', 'focus_contract_target_hours', 'focus_contract_deadline',
+          'wallpaper_preset', 'wallpaper_opacity', 'wallpaper_blur', 'wallpaper_path',
+          'auto_day_night', 'day_theme', 'night_theme',
+          'font_family', 'ui_scale', 'window_controls_style',
+          'custom_accent', 'home_layout_json',
+          'onboarding_completed', 'close_to_tray',
         ];
         const patch = {};
         for (const k of allowed) {
@@ -2455,6 +2501,43 @@ export function createMossServer() {
         }
         const settings = getSettingsMap(db);
         return sendJson(res, 200, { settings, aiConfigured: isAiConfigured(settings) });
+      }
+
+      // Custom Wallpaper Upload / Serve / Clear (#1)
+      if (pathname === '/api/settings/wallpaper' && method === 'POST') {
+        const rawName = decodeURIComponent(req.headers['x-filename'] || 'wallpaper.jpg');
+        const ext = (rawName.toLowerCase().match(/\.(png|jpg|jpeg|webp|gif)$/) || ['', 'jpg'])[1];
+        const buf = await readRawBody(req, 18 * 1024 * 1024);
+        if (!buf.length) return sendJson(res, 400, { error: '壁纸文件为空' });
+        const wpDir = path.join(dataDir, 'wallpaper');
+        fs.mkdirSync(wpDir, { recursive: true });
+        // Clean old wallpaper files
+        for (const f of fs.readdirSync(wpDir)) {
+          try { fs.unlinkSync(path.join(wpDir, f)); } catch { /* ignore */ }
+        }
+        const relPath = `wallpaper/custom_${Date.now()}.${ext}`;
+        fs.writeFileSync(path.join(dataDir, relPath), buf);
+        setSettingsMap(db, { wallpaper_path: relPath, wallpaper_preset: 'custom' });
+        return sendJson(res, 200, { settings: getSettingsMap(db), url: `/api/wallpaper?t=${Date.now()}` });
+      }
+
+      if (pathname === '/api/settings/wallpaper' && method === 'DELETE') {
+        setSettingsMap(db, { wallpaper_path: '', wallpaper_preset: 'none' });
+        return sendJson(res, 200, { settings: getSettingsMap(db) });
+      }
+
+      if (pathname === '/api/wallpaper' && method === 'GET') {
+        const settings = getSettingsMap(db);
+        const rel = settings.wallpaper_path || '';
+        if (!rel) return sendJson(res, 404, { error: '未设置自定义壁纸' });
+        const abs = resolveSafeDataPath(dataDir, rel);
+        if (!fs.existsSync(abs)) return sendJson(res, 404, { error: '壁纸文件不存在' });
+        res.writeHead(200, {
+          'Content-Type': guessMimeType(abs, 'image/jpeg'),
+          'Cache-Control': 'public, max-age=3600',
+        });
+        fs.createReadStream(abs).pipe(res);
+        return;
       }
 
       // --- English Learning (IELTS & CET-4/6) ---
@@ -3414,6 +3497,7 @@ export function createMossServer() {
       if (method === 'POST' && pathname === '/api/backup/snapshot') {
         const settings = getSettingsMap(db);
         const result = createBackupSnapshot(db, dbPath, dataDir, settings.backup_dir || '');
+        pruneOldSnapshots(dataDir, 14);
         setSettingsMap(db, { last_backup_at: result.createdAt });
         return sendJson(res, 200, {
           snapshot: result,
@@ -3499,9 +3583,21 @@ export function createMossServer() {
         return sendJson(res, 200, result);
       }
 
+      // #22 (.zip) Archive Content Preview
+      const zipPreviewMatch = pathname.match(/^\/api\/files\/(\d+)\/zip-preview$/);
+      if (zipPreviewMatch && method === 'GET') {
+        const id = Number(zipPreviewMatch[1]);
+        const file = db.prepare('SELECT * FROM files WHERE id = ?').get(id);
+        if (!file) return sendJson(res, 404, { error: '文件不存在' });
+        const abs = resolveSafeDataPath(dataDir, file.rel_path);
+        if (!fs.existsSync(abs)) return sendJson(res, 404, { error: '磁盘文件不存在' });
+        const preview = await parseZipPreview(abs);
+        return sendJson(res, 200, { preview });
+      }
+
       if (method === 'POST' && pathname === '/api/ai/chat') {
         const body = await readJsonBody(req);
-        const result = await chatWithAi(db, dataDir, body.message, body.history);
+        const result = await chatWithAi(db, dataDir, body.message, body.history, body.sources);
         return sendJson(res, 200, result);
       }
 
@@ -3703,6 +3799,7 @@ export function createMossServer() {
 
       return sendJson(res, 404, { error: '接口不存在' });
     } catch (err) {
+      writeLog('error', `${method} ${pathname}`, err.stack || err.message);
       const status = err.needsConfig ? 400 : 500;
       return sendJson(res, status, { error: err.message || '服务器内部错误', needsConfig: Boolean(err.needsConfig) });
     }

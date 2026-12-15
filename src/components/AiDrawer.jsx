@@ -24,6 +24,7 @@ export default function AiDrawer({
   ]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
+  const [sources, setSources] = useState({ tasks: true, notes: true, files: true });
   const endRef = useRef(null);
 
   useEffect(() => {
@@ -56,7 +57,7 @@ export default function AiDrawer({
           { role: 'ai', text: `已为你拆解出 ${list.length} 条可执行任务：\n\n${lines}`, suggestedTasks: list },
         ]);
       } else {
-        const res = await onChat(q, nextHistory);
+        const res = await onChat(q, nextHistory, sources);
         setMessages((prev) => [...prev, { role: 'ai', text: res.reply }]);
       }
     } catch (err) {
@@ -193,8 +194,30 @@ export default function AiDrawer({
           <div ref={endRef} />
         </div>
 
-        {/* Prompt Chips & Input */}
+        {/* #25 Multi-Source RAG Context Toggles + Prompt Chips & Input */}
         <div className="p-3 border-t space-y-2 shrink-0" style={{ borderColor: 'var(--desk-border)', backgroundColor: 'var(--desk-card-soft)' }}>
+          <div className="flex items-center gap-1.5 flex-wrap text-[10px]">
+            <span style={{ color: 'var(--desk-muted)' }}>上下文引用：</span>
+            {[
+              { k: 'tasks', label: '任务与目标' },
+              { k: 'notes', label: '知识库笔记' },
+              { k: 'files', label: '资料库文件' },
+            ].map((src) => (
+              <button
+                key={src.k}
+                type="button"
+                onClick={() => setSources((s) => ({ ...s, [src.k]: !s[src.k] }))}
+                className="px-2 py-0.5 rounded-lg border cursor-pointer transition font-medium"
+                style={
+                  sources[src.k]
+                    ? { backgroundColor: 'var(--desk-accent-soft)', borderColor: 'var(--desk-accent)', color: 'var(--desk-accent-strong)' }
+                    : { backgroundColor: 'var(--desk-card)', borderColor: 'var(--desk-border)', color: 'var(--desk-muted)' }
+                }
+              >
+                {sources[src.k] ? '✓ ' : ''}{src.label}
+              </button>
+            ))}
+          </div>
           <div className="flex flex-wrap gap-1.5">
             <button
               type="button"

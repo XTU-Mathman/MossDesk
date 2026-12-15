@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, dialog, shell, Menu, screen, Notification } from 'electron';
+import { app, BrowserWindow, ipcMain, dialog, shell, Menu, screen, Notification, Tray, nativeImage } from 'electron';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -9,10 +9,20 @@ const __dirname = path.dirname(__filename);
 const PROJECT_ROOT = path.resolve(__dirname, '..');
 
 let mainWindow = null;
+let splashWindow = null;
+let tray = null;
+let isQuitting = false;
 let miniFocusWindow = null;
 let serverHandle = null;
 let childBackend = null;
-let activeDataDir = process.env.MOSSDESK_DATA_DIR || path.join(PROJECT_ROOT, 'data');
+let activeDataDir = process.env.MOSSDESK_DATA_DIR
+  || (app.isPackaged ? path.join(app.getPath('userData'), 'data') : path.join(PROJECT_ROOT, 'data'));
+if (!process.env.MOSSDESK_DATA_DIR && app.isPackaged) {
+  process.env.MOSSDESK_DATA_DIR = activeDataDir;
+}
+const APP_ICON_PATH = app.isPackaged
+  ? path.join(process.resourcesPath, 'app.asar.unpacked', 'build', 'icon.png')
+  : path.join(PROJECT_ROOT, 'build', 'icon.png');
 
 // Prevent duplicate desktop instances (bypass lock during isolated smoke tests)
 if (process.env.MOSSDESK_SMOKE_FILE) {
@@ -58,6 +68,83 @@ async function bootBackend() {
   return url;
 }
 
+function createSplashWindow() {
+  if (process.env.MOSSDESK_SMOKE_FILE) return;
+  splashWindow = new BrowserWindow({
+    width: 340,
+    height: 220,
+    frame: false,
+    transparent: false,
+    resizable: false,
+    alwaysOnTop: true,
+    backgroundColor: '#f6f7f2',
+    icon: fs.existsSync(APP_ICON_PATH) ? APP_ICON_PATH : undefined,
+    webPreferences: { contextIsolation: true, nodeIntegration: false },
+  });
+  const html = `<!doctype html><html><head><meta charset="utf-8"><style>
+    body{margin:0;height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;
+      background:linear-gradient(135deg,#eef4e6 0%,#f8faf5 55%,#e6f0df 100%);
+      font-family:"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;color:#2c3629;user-select:none;}
+    .logo{width:54px;height:54px;border-radius:16px;background:linear-gradient(145deg,#5e8b49,#3e6a30);
+      display:flex;align-items:center;justify-content:center;color:#fff;font-size:26px;font-weight:800;
+      box-shadow:0 10px 24px -6px rgba(62,106,48,.45);}
+    .title{font-size:17px;font-weight:700;letter-spacing:-.02em;}
+    .sub{font-size:11px;color:#6c7968;}
+    .bar{width:140px;height:4px;border-radius:99px;background:#dce6d4;overflow:hidden;margin-top:4px;}
+    .fill{width:45%;height:100%;border-radius:99px;background:#5e8b49;animation:slide 1.1s ease-in-out infinite;}
+    @keyframes slide{0%{transform:translateX(-100%)}100%{transform:translateX(260%)}}
+  </style></head><body>
+    <div class="logo">M</div>
+    <div class="title">MossDesk</div>
+    <div class="sub">正在唤醒本地个人 AI 工作台...</div>
+    <div class="bar"><div class="fill"></div></div>
+  </body></html>`;
+  splashWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+}
+
+function setupSystemTray() {
+  if (process.env.MOSSDESK_SMOKE_FILE || tray) return;
+  try {
+    const img = fs.existsSync(APP_ICON_PATH)
+      ? nativeImage.createFromPath(APP_ICON_PATH).resize({ width: 16, height: 16 })
+      : nativeImage.createEmpty();
+    tray = new Tray(img);
+    tray.setToolTip('MossDesk · 个人 AI 工作台');
+    const contextMenu = Menu.buildFromTemplate([
+      {
+        label: '显示 MossDesk 主窗口',
+        click: () => {
+          if (mainWindow) {
+            mainWindow.show();
+            if (mainWindow.isMinimized()) mainWindow.restore();
+            mainWindow.focus();
+          }
+        },
+      },
+      {
+        label: '最小化到托盘',
+        click: () => mainWindow?.hide(),
+      },
+      { type: 'separator' },
+      {
+        label: '彻底退出 MossDesk',
+        click: () => {
+          isQuitting = true;
+          app.quit();
+        },
+      },
+    ]);
+    tray.setContextMenu(contextMenu);
+    tray.on('click', () => {
+      if (!mainWindow) return;
+      if (mainWindow.isVisible()) mainWindow.focus();
+      else mainWindow.show();
+    });
+  } catch {
+    // ignore tray setup error on unsupported environments
+  }
+}
+
 function createWindow(appUrl) {
   Menu.setApplicationMenu(null);
 
@@ -72,6 +159,8 @@ function createWindow(appUrl) {
     minWidth: 960,
     minHeight: 680,
     frame: false,
+    roundedCorners: true,
+    icon: fs.existsSync(APP_ICON_PATH) ? APP_ICON_PATH : undefined,
     backgroundColor: '#f6f7f2',
     show: false,
     autoHideMenuBar: true,
@@ -84,9 +173,26 @@ function createWindow(appUrl) {
     },
   });
 
+  // #29 Windows 11 native Mica translucency (safe fallback on older OS)
+  if (process.platform === 'win32' && typeof mainWindow.setBackgroundMaterial === 'function') {
+    try { mainWindow.setBackgroundMaterial('mica'); } catch { /* ignore */ }
+  }
+
   mainWindow.once('ready-to-show', () => {
+    if (splashWindow && !splashWindow.isDestroyed()) {
+      splashWindow.close();
+      splashWindow = null;
+    }
     if (!process.env.MOSSDESK_SMOKE_FILE) {
       mainWindow?.show();
+    }
+  });
+
+  // #2 Close-to-Tray (keep Pomodoro & reminders running in background)
+  mainWindow.on('close', (e) => {
+    if (!isQuitting && !process.env.MOSSDESK_SMOKE_FILE && tray) {
+      e.preventDefault();
+      mainWindow.hide();
     }
   });
 
@@ -378,8 +484,14 @@ app.on('second-instance', () => {
 });
 
 app.whenReady().then(async () => {
+  createSplashWindow();
   const appUrl = await bootBackend();
+  setupSystemTray();
   createWindow(appUrl);
+});
+
+app.on('before-quit', () => {
+  isQuitting = true;
 });
 
 app.on('window-all-closed', () => {

@@ -6,6 +6,7 @@ export default function TitleBar({
   breadcrumb,
   theme,
   onChangeTheme,
+  windowControlsStyle = 'windows',
   aiConfigured,
   aiModel,
   lastBackupAt,
@@ -47,8 +48,8 @@ export default function TitleBar({
   return (
     <header
       onDoubleClick={() => isDesktop && desktop.toggleMaximize?.()}
-      className="app-drag h-11 px-3 sm:px-4 flex items-center justify-between gap-2 border-b select-none shrink-0"
-      style={{ backgroundColor: 'var(--desk-sidebar)', borderColor: 'var(--desk-border)' }}
+      className="app-drag desk-titlebar h-11 px-3 sm:px-4 flex items-center justify-between gap-2 border-b select-none shrink-0"
+      style={{ borderColor: 'var(--desk-border)' }}
     >
       {/* Left: Brand & Breadcrumb */}
       <div className="flex items-center gap-2.5 min-w-0">
@@ -133,6 +134,16 @@ export default function TitleBar({
                   </button>
                 );
               })}
+              <div className="pt-1 mt-1 border-t" style={{ borderColor: 'var(--desk-border)' }}>
+                <button
+                  type="button"
+                  onClick={() => { setThemeOpen(false); onOpenSettings('appearance'); }}
+                  className="w-full text-center py-1.5 rounded-xl text-[11px] font-semibold cursor-pointer hover:opacity-85"
+                  style={{ backgroundColor: 'var(--desk-accent-soft)', color: 'var(--desk-accent-strong)' }}
+                >
+                  🎨 壁纸 · 字体 · 昼夜自动切换 →
+                </button>
+              </div>
             </div>
           )}
         </div>
@@ -176,37 +187,63 @@ export default function TitleBar({
           <Settings className="w-3.5 h-3.5" />
         </button>
 
-        {/* Native Electron Frameless Window Controls */}
+        {/* Native Electron Frameless Window Controls (#10 Windows Capsule or macOS Traffic Lights) */}
         {isDesktop && (
-          <div className="flex items-center gap-0.5 pl-1.5 ml-1 border-l" style={{ borderColor: 'var(--desk-border)' }}>
-            <button
-              type="button"
-              onClick={() => desktop.minimize()}
-              className="w-7 h-7 rounded-lg flex items-center justify-center cursor-pointer transition hover:bg-black/5"
-              style={{ color: 'var(--desk-text)' }}
-              title="最小化"
-            >
-              <Minus className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => desktop.toggleMaximize()}
-              className="w-7 h-7 rounded-lg flex items-center justify-center cursor-pointer transition hover:bg-black/5"
-              style={{ color: 'var(--desk-text)' }}
-              title={maximized ? '还原窗口' : '最大化'}
-            >
-              {maximized ? <Copy className="w-3 h-3" /> : <Square className="w-3 h-3" />}
-            </button>
-            <button
-              type="button"
-              onClick={() => desktop.close()}
-              className="w-7 h-7 rounded-lg flex items-center justify-center cursor-pointer transition hover:bg-[#e5534b] hover:text-white"
-              style={{ color: 'var(--desk-text)' }}
-              title="关闭 MossDesk"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
+          windowControlsStyle === 'macos' ? (
+            <div className="flex items-center gap-2 pl-2.5 ml-1 border-l" style={{ borderColor: 'var(--desk-border)' }}>
+              <button
+                type="button"
+                onClick={() => desktop.minimize()}
+                className="w-3 h-3 rounded-full cursor-pointer transition hover:brightness-90 border border-black/10"
+                style={{ backgroundColor: '#f59e0b' }}
+                title="最小化"
+              />
+              <button
+                type="button"
+                onClick={() => desktop.toggleMaximize()}
+                className="w-3 h-3 rounded-full cursor-pointer transition hover:brightness-90 border border-black/10"
+                style={{ backgroundColor: '#10b981' }}
+                title={maximized ? '还原窗口' : '最大化'}
+              />
+              <button
+                type="button"
+                onClick={() => desktop.close()}
+                className="w-3 h-3 rounded-full cursor-pointer transition hover:brightness-90 border border-black/10"
+                style={{ backgroundColor: '#ef4444' }}
+                title="关闭 MossDesk"
+              />
+            </div>
+          ) : (
+            <div className="flex items-center gap-0.5 pl-1.5 ml-1 border-l" style={{ borderColor: 'var(--desk-border)' }}>
+              <button
+                type="button"
+                onClick={() => desktop.minimize()}
+                className="w-7 h-7 rounded-lg flex items-center justify-center cursor-pointer transition hover:bg-black/5"
+                style={{ color: 'var(--desk-text)' }}
+                title="最小化"
+              >
+                <Minus className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => desktop.toggleMaximize()}
+                className="w-7 h-7 rounded-lg flex items-center justify-center cursor-pointer transition hover:bg-black/5"
+                style={{ color: 'var(--desk-text)' }}
+                title={maximized ? '还原窗口' : '最大化'}
+              >
+                {maximized ? <Copy className="w-3 h-3" /> : <Square className="w-3 h-3" />}
+              </button>
+              <button
+                type="button"
+                onClick={() => desktop.close()}
+                className="w-7 h-7 rounded-lg flex items-center justify-center cursor-pointer transition hover:bg-[#e5534b] hover:text-white"
+                style={{ color: 'var(--desk-text)' }}
+                title="关闭 MossDesk"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )
         )}
       </div>
     </header>

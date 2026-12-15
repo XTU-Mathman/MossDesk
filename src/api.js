@@ -200,6 +200,7 @@ export const api = {
   deleteFileFolder: (id) => request(`/api/file-folders/${id}`, { method: 'DELETE' }),
   batchFileAction: (payload) => request('/api/files/batch-action', { method: 'POST', body: JSON.stringify(payload) }),
   getFileOfficePreview: (id) => request(`/api/files/${id}/office-preview`),
+  getFileZipPreview: (id) => request(`/api/files/${id}/zip-preview`),
   getFileDuplicates: () => request('/api/files/duplicates'),
   getFileStorageAnalytics: () => request('/api/files/storage-analytics'),
   getFileAiChat: (id) => request(`/api/files/${id}/ai-chat`),
@@ -228,6 +229,20 @@ export const api = {
   deleteNote: (id) => request(`/api/notes/${id}`, { method: 'DELETE' }),
 
   updateSettings: (patch) => request('/api/settings', { method: 'PATCH', body: JSON.stringify(patch) }),
+  async uploadWallpaper(file) {
+    const res = await fetch('/api/settings/wallpaper', {
+      method: 'POST',
+      headers: {
+        'Content-Type': file.type || 'image/jpeg',
+        'x-filename': encodeURIComponent(file.name || 'wallpaper.jpg'),
+      },
+      body: file,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || '壁纸上传失败');
+    return data;
+  },
+  clearWallpaper: () => request('/api/settings/wallpaper', { method: 'DELETE' }),
   createBackupSnapshot: () => request('/api/backup/snapshot', { method: 'POST' }),
 
   testAi: (config) => request('/api/ai/test', { method: 'POST', body: JSON.stringify(config) }),
@@ -236,8 +251,9 @@ export const api = {
     request('/api/ai/breakdown', { method: 'POST', body: JSON.stringify({ prompt, due_date }) }),
   summarizeFile: (file_id) =>
     request('/api/ai/summarize-file', { method: 'POST', body: JSON.stringify({ file_id }) }),
-  chatAi: (message, history) =>
-    request('/api/ai/chat', { method: 'POST', body: JSON.stringify({ message, history }) }),
+  chatAi: (message, history, sources) =>
+    request('/api/ai/chat', { method: 'POST', body: JSON.stringify({ message, history, sources }) }),
+  checkAppUpdate: () => request('/api/system/check-update'),
   translateText: (textOrPayload, direction = 'auto') => {
     const payload = typeof textOrPayload === 'string'
       ? { text: textOrPayload, direction }

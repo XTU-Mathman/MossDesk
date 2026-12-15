@@ -184,8 +184,8 @@ html, body, #root {
 .desk-app[data-theme="aurora"] aside,
 .desk-app[data-theme="aurora"] nav,
 .desk-app[data-theme="aurora"] header {
-  backdrop-filter: blur(22px) saturate(180%);
-  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  backdrop-filter: blur(10px) saturate(145%);
+  -webkit-backdrop-filter: blur(10px) saturate(145%);
 }
 .desk-app[data-theme="aurora"] .desk-card {
   border-radius: 26px !important;
@@ -775,4 +775,186 @@ mark.reader-note-hl[data-hl-color="pink"] {
 }
 .app-no-drag {
   -webkit-app-region: no-drag;
+}
+
+/* =========================================================
+   Visual Polish Pack (#1 - #10):
+   Wallpaper, Specular Glass Edge, Spotlight Hover, Day/Night Smooth,
+   Global Font Packs, 3-Layer Depth, Concentric Radii & Frameless Header
+   ========================================================= */
+
+/* #4 Smooth Day/Night & Theme Transition */
+.desk-app {
+  position: relative;
+  transition: background-color 0.32s ease, color 0.32s ease;
+  font-family: var(--desk-font-family, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif);
+}
+
+/* #5 Global Font Family Presets */
+.desk-app[data-font="system"] {
+  --desk-font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+}
+.desk-app[data-font="serif"] {
+  --desk-font-family: "Noto Serif SC", "Songti SC", "STSong", "SimSun", Georgia, serif;
+}
+.desk-app[data-font="kai"] {
+  --desk-font-family: "LXGW WenKai", "STKaiti", "KaiTi", "Kaiti SC", Georgia, serif;
+}
+.desk-app[data-font="mono"] {
+  --desk-font-family: "JetBrains Mono", "Cascadia Code", Consolas, "Microsoft YaHei", monospace;
+}
+.desk-app[data-font="round"] {
+  --desk-font-family: "HarmonyOS Sans SC", "MiSans", "PingFang SC", "YouYuan", "Microsoft YaHei", sans-serif;
+}
+
+/* #2 Specular Glass Top-Edge Highlight & #6 3-Layer Depth & #9 Concentric Radii */
+.desk-app:not([data-theme="retro"]) .desk-card {
+  position: relative;
+  border-radius: 18px;
+  box-shadow:
+    var(--desk-card-shadow),
+    0 1px 2px rgba(15, 23, 42, 0.04),
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.58);
+  transition: background-color 0.32s ease, border-color 0.22s ease, box-shadow 0.25s ease, transform 0.22s ease;
+}
+.desk-app[data-theme="forest"] .desk-card,
+.desk-app[data-theme="cyber"] .desk-card {
+  box-shadow:
+    var(--desk-card-shadow),
+    0 4px 18px -4px rgba(0, 0, 0, 0.42),
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.11);
+}
+
+/* GPU-Friendly Hover Highlight (Zero pointermove JS overhead) */
+.desk-app:not([data-theme="retro"]) .desk-card {
+  contain: layout style;
+}
+
+/* #1 Wallpaper Active: GPU-Friendly Frosted Translucent Cards */
+.desk-app[data-wallpaper="on"] .desk-card {
+  background-color: color-mix(in srgb, var(--desk-card) 82%, transparent);
+  backdrop-filter: blur(10px) saturate(135%);
+  -webkit-backdrop-filter: blur(10px) saturate(135%);
+}
+.desk-app[data-wallpaper="on"] aside,
+.desk-app[data-wallpaper="on"] nav,
+.desk-app[data-wallpaper="on"] header {
+  background-color: color-mix(in srgb, var(--desk-sidebar) 80%, transparent) !important;
+  backdrop-filter: blur(12px) saturate(140%);
+  -webkit-backdrop-filter: blur(12px) saturate(140%);
+}
+
+/* #10 Frameless Translucent Top TitleBar */
+.desk-titlebar {
+  background-color: color-mix(in srgb, var(--desk-sidebar) 88%, transparent);
+  backdrop-filter: blur(10px) saturate(140%);
+  -webkit-backdrop-filter: blur(10px) saturate(140%);
+}
+
+/* #6 Floating Glass Pill Depth */
+.desk-glass {
+  box-shadow: 0 4px 14px -4px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.65);
+}
+
+/* Static GPU-zero-idle Hero SVG layers (no continuous repaint behind backdrop-filter) */
+.hero-float,
+.hero-drift {
+  will-change: auto;
+}
+
+/* #22 View Transition (Smooth Fade + Slight Slide-Up on Tab Switch) */
+@keyframes viewFadeIn {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.view-enter {
+  animation: viewFadeIn 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* #23 Task Checkbox Spring Pop */
+@keyframes checkPop {
+  0% { transform: scale(0.75); }
+  55% { transform: scale(1.18); }
+  100% { transform: scale(1); }
+}
+.check-pop {
+  animation: checkPop 0.26s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+/* #24 Ultra-Thin Invisible-at-Rest Scrollbars */
+.desk-scrollbar::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+.desk-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+.desk-scrollbar::-webkit-scrollbar-thumb {
+  background-color: transparent;
+  border-radius: 9999px;
+  transition: background-color 0.2s ease;
+}
+.desk-scrollbar:hover::-webkit-scrollbar-thumb {
+  background-color: color-mix(in srgb, var(--desk-muted) 32%, transparent);
+}
+.desk-scrollbar::-webkit-scrollbar-thumb:hover {
+  background-color: color-mix(in srgb, var(--desk-accent) 55%, transparent);
+}
+
+/* #26 Dynamic Island Toast Pop & Countdown Bar */
+@keyframes toastPop {
+  0% { opacity: 0; transform: translate(-50%, 16px) scale(0.94); }
+  100% { opacity: 1; transform: translate(-50%, 0) scale(1); }
+}
+@keyframes toastProgress {
+  from { transform: scaleX(1); }
+  to { transform: scaleX(0); }
+}
+.toast-island {
+  animation: toastPop 0.28s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.toast-bar {
+  transform-origin: left center;
+  animation: toastProgress var(--toast-dur, 2800ms) linear forwards;
+}
+
+/* #31 7-Skin & Dark Mode Native Controls Contrast Hardening */
+.desk-app select,
+.desk-app input,
+.desk-app textarea {
+  color: var(--desk-text);
+}
+.desk-app select option {
+  background-color: var(--desk-card);
+  color: var(--desk-text);
+}
+.desk-app[data-theme="forest"] select option,
+.desk-app[data-theme="cyber"] select option {
+  background-color: #161d18;
+  color: #e8ede7;
+}
+.desk-app[data-theme="cyber"] select option {
+  background-color: #0b132b;
+  color: #e2f1ff;
+}
+.desk-app input::placeholder,
+.desk-app textarea::placeholder {
+  color: var(--desk-muted);
+  opacity: 0.78;
+}
+
+/* #32 Multi-Resolution Responsive Polish (720p / 1080p / 2K) */
+@media (max-height: 760px) {
+  .desk-hero {
+    padding-top: 2px;
+    padding-bottom: 2px;
+  }
+}
+@media (min-width: 2200px) {
+  #mossMainCanvas {
+    max-width: 1960px;
+    margin-left: auto;
+    margin-right: auto;
+    width: 100%;
+  }
 }

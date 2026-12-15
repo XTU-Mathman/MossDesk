@@ -1,6 +1,23 @@
-import React, { useEffect, useState } from 'react';
-import { X, Sparkles, ShieldCheck, Download, CheckCircle2, AlertCircle, Eye, EyeOff } from 'lucide-react';
-import { AI_PRESETS, formatBytes } from '../constants.js';
+import React, { useEffect, useRef, useState } from 'react';
+import { X, Sparkles, ShieldCheck, Download, CheckCircle2, AlertCircle, Eye, EyeOff, Palette, Upload, Trash2, Sun, Moon, Type } from 'lucide-react';
+import { AI_PRESETS, THEMES, formatBytes } from '../constants.js';
+
+export const WALLPAPER_PRESETS = [
+  { id: 'none', label: '关闭壁纸', css: '' },
+  { id: 'aurora-mist', label: '极光晨雾', css: 'linear-gradient(135deg, #c7d2fe 0%, #a7f3d0 48%, #fbcfe8 100%)' },
+  { id: 'matcha-hills', label: '抹茶山岚', css: 'linear-gradient(140deg, #dcfce7 0%, #ecfccb 45%, #fef9c3 100%)' },
+  { id: 'midnight-stars', label: '午夜星海', css: 'radial-gradient(circle at 20% 20%, #312e81 0%, #0f172a 55%, #020617 100%)' },
+  { id: 'warm-paper', label: '暖阳纸韵', css: 'linear-gradient(135deg, #fef3c7 0%, #ffedd5 50%, #fce7f3 100%)' },
+  { id: 'morandi-silk', label: '莫兰迪丝绸', css: 'linear-gradient(135deg, #cbd5e1 0%, #d8b4fe 45%, #bae6fd 100%)' },
+];
+
+const FONT_PACKS = [
+  { id: 'system', label: '现代无衬线', sample: '清晰利落' },
+  { id: 'kai', label: '书卷文楷', sample: '温润雅致' },
+  { id: 'serif', label: '文艺宋体', sample: '纸质书感' },
+  { id: 'round', label: '柔和圆体', sample: '轻盈亲和' },
+  { id: 'mono', label: '极客等宽', sample: 'Code 风格' },
+];
 
 export default function SettingsModal({
   open,
@@ -9,10 +26,16 @@ export default function SettingsModal({
   storageStats,
   onClose,
   onSaveSettings,
+  onUploadWallpaper,
+  onClearWallpaper,
   onTestAi,
   onBackupNow,
+  onCheckUpdate,
+  onOpenOnboarding,
 }) {
   const [tab, setTab] = useState(initialTab || 'ai');
+  const [updateInfo, setUpdateInfo] = useState(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [baseUrl, setBaseUrl] = useState('');
   const [apiKey, setApiKey] = useState('');
   const [model, setModel] = useState('');
@@ -21,6 +44,8 @@ export default function SettingsModal({
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState(null);
   const [saving, setSaving] = useState(false);
+  const [wpUploading, setWpUploading] = useState(false);
+  const wpInputRef = useRef(null);
 
   useEffect(() => {
     if (open) {
@@ -85,6 +110,18 @@ export default function SettingsModal({
             </button>
             <button
               type="button"
+              onClick={() => setTab('appearance')}
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-medium cursor-pointer"
+              style={
+                tab === 'appearance'
+                  ? { backgroundColor: 'var(--desk-accent-soft)', color: 'var(--desk-accent-strong)', fontWeight: 600 }
+                  : { color: 'var(--desk-muted)' }
+              }
+            >
+              <Palette className="w-3.5 h-3.5" /> 视觉外观
+            </button>
+            <button
+              type="button"
               onClick={() => setTab('backup')}
               className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-medium cursor-pointer"
               style={
@@ -107,7 +144,354 @@ export default function SettingsModal({
         </div>
 
         <div className="p-5 space-y-4 max-h-[75vh] overflow-y-auto desk-scrollbar text-xs">
-          {tab === 'ai' ? (
+          {tab === 'appearance' ? (
+            <div className="space-y-4">
+              {/* #1 Custom Wallpaper & Gaussian Blur */}
+              <div className="p-3.5 rounded-2xl border space-y-3" style={{ backgroundColor: 'var(--desk-card-soft)', borderColor: 'var(--desk-border)' }}>
+                <div className="flex items-center justify-between">
+                  <div className="font-semibold flex items-center gap-1.5">
+                    <Palette className="w-3.5 h-3.5" style={{ color: 'var(--desk-accent-strong)' }} />
+                    <span>自定义壁纸 & 磨砂背景层</span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      ref={wpInputRef}
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp,image/gif"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = '';
+                        if (!file || !onUploadWallpaper) return;
+                        setWpUploading(true);
+                        try { await onUploadWallpaper(file); } finally { setWpUploading(false); }
+                      }}
+                    />
+                    <button
+                      type="button"
+                      disabled={wpUploading}
+                      onClick={() => wpInputRef.current?.click()}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl font-semibold cursor-pointer"
+                      style={{ backgroundColor: 'var(--desk-accent)', color: 'var(--desk-accent-fg)' }}
+                    >
+                      <Upload className="w-3 h-3" /> {wpUploading ? '上传中...' : '上传本地壁纸'}
+                    </button>
+                    {settings.wallpaper_preset && settings.wallpaper_preset !== 'none' && (
+                      <button
+                        type="button"
+                        onClick={() => onClearWallpaper?.()}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-xl border cursor-pointer"
+                        style={{ borderColor: 'var(--desk-border)', color: 'var(--desk-danger-text)' }}
+                      >
+                        <Trash2 className="w-3 h-3" /> 清除
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+                  {WALLPAPER_PRESETS.map((wp) => {
+                    const active = (settings.wallpaper_preset || 'none') === wp.id;
+                    return (
+                      <button
+                        key={wp.id}
+                        type="button"
+                        onClick={() => onSaveSettings({ wallpaper_preset: wp.id })}
+                        className="flex flex-col items-center gap-1 p-1.5 rounded-xl border cursor-pointer transition"
+                        style={{
+                          borderColor: active ? 'var(--desk-accent)' : 'var(--desk-border)',
+                          backgroundColor: active ? 'var(--desk-accent-soft)' : 'var(--desk-card)',
+                        }}
+                      >
+                        <div
+                          className="w-full h-9 rounded-lg border border-black/10"
+                          style={{ background: wp.css || 'var(--desk-bg)' }}
+                        />
+                        <span className="text-[10px] font-medium truncate w-full text-center">{wp.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                  <label className="space-y-1">
+                    <div className="flex justify-between text-[11px]" style={{ color: 'var(--desk-muted)' }}>
+                      <span>壁纸显色浓度</span>
+                      <span className="tabular-nums font-semibold">{Math.round(Number(settings.wallpaper_opacity || 0.42) * 100)}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min="0.1"
+                      max="0.95"
+                      step="0.05"
+                      value={Number(settings.wallpaper_opacity || 0.42)}
+                      onChange={(e) => onSaveSettings({ wallpaper_opacity: e.target.value })}
+                      className="w-full cursor-pointer"
+                      style={{ accentColor: 'var(--desk-accent)' }}
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <div className="flex justify-between text-[11px]" style={{ color: 'var(--desk-muted)' }}>
+                      <span>壁纸高斯模糊</span>
+                      <span className="tabular-nums font-semibold">{Number(settings.wallpaper_blur ?? 10)}px</span>
+                    </div>
+                    <input
+                      type="range"
+                      min="0"
+                      max="28"
+                      step="2"
+                      value={Number(settings.wallpaper_blur ?? 10)}
+                      onChange={(e) => onSaveSettings({ wallpaper_blur: e.target.value })}
+                      className="w-full cursor-pointer"
+                      style={{ accentColor: 'var(--desk-accent)' }}
+                    />
+                  </label>
+                </div>
+              </div>
+
+              {/* #4 Auto Day / Night Theme Switch */}
+              <div className="p-3.5 rounded-2xl border space-y-2.5" style={{ backgroundColor: 'var(--desk-card-soft)', borderColor: 'var(--desk-border)' }}>
+                <div className="flex items-center justify-between">
+                  <div className="font-semibold flex items-center gap-1.5">
+                    <Sun className="w-3.5 h-3.5 text-amber-500" />
+                    <span>昼夜自动切换皮肤（07:00 日间 / 19:00 夜间）</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onSaveSettings({ auto_day_night: settings.auto_day_night === '1' ? '0' : '1' })}
+                    className="px-3 py-1 rounded-full text-[11px] font-semibold cursor-pointer transition"
+                    style={
+                      settings.auto_day_night === '1'
+                        ? { backgroundColor: 'var(--desk-accent)', color: 'var(--desk-accent-fg)' }
+                        : { backgroundColor: 'var(--desk-card)', color: 'var(--desk-muted)', border: '1px solid var(--desk-border)' }
+                    }
+                  >
+                    {settings.auto_day_night === '1' ? '已开启' : '未开启'}
+                  </button>
+                </div>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <label className="space-y-1">
+                    <span className="text-[11px] flex items-center gap-1" style={{ color: 'var(--desk-muted)' }}><Sun className="w-3 h-3" /> 日间皮肤</span>
+                    <select
+                      value={settings.day_theme || 'aurora'}
+                      onChange={(e) => onSaveSettings({ day_theme: e.target.value })}
+                      className="w-full px-2.5 py-1.5 rounded-xl border text-xs outline-none"
+                      style={{ backgroundColor: 'var(--desk-card)', borderColor: 'var(--desk-border)', color: 'var(--desk-text)' }}
+                    >
+                      {THEMES.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
+                    </select>
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-[11px] flex items-center gap-1" style={{ color: 'var(--desk-muted)' }}><Moon className="w-3 h-3" /> 夜间皮肤</span>
+                    <select
+                      value={settings.night_theme || 'forest'}
+                      onChange={(e) => onSaveSettings({ night_theme: e.target.value })}
+                      className="w-full px-2.5 py-1.5 rounded-xl border text-xs outline-none"
+                      style={{ backgroundColor: 'var(--desk-card)', borderColor: 'var(--desk-border)', color: 'var(--desk-text)' }}
+                    >
+                      {THEMES.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
+                    </select>
+                  </label>
+                </div>
+              </div>
+
+              {/* #5 Global Font Pack & UI Scale */}
+              <div className="p-3.5 rounded-2xl border space-y-3" style={{ backgroundColor: 'var(--desk-card-soft)', borderColor: 'var(--desk-border)' }}>
+                <div className="font-semibold flex items-center gap-1.5">
+                  <Type className="w-3.5 h-3.5" style={{ color: 'var(--desk-accent-strong)' }} />
+                  <span>全局字体包 & 界面缩放密度</span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
+                  {FONT_PACKS.map((fp) => {
+                    const active = (settings.font_family || 'system') === fp.id;
+                    return (
+                      <button
+                        key={fp.id}
+                        type="button"
+                        onClick={() => onSaveSettings({ font_family: fp.id })}
+                        className="p-2 rounded-xl border text-left cursor-pointer transition"
+                        style={
+                          active
+                            ? { backgroundColor: 'var(--desk-accent-soft)', borderColor: 'var(--desk-accent)', color: 'var(--desk-accent-strong)' }
+                            : { backgroundColor: 'var(--desk-card)', borderColor: 'var(--desk-border)' }
+                        }
+                      >
+                        <div className="font-semibold text-[11px]">{fp.label}</div>
+                        <div className="text-[10px] opacity-70 mt-0.5">{fp.sample}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <span className="text-[11px]" style={{ color: 'var(--desk-muted)' }}>界面字号缩放</span>
+                  <div className="flex items-center gap-1">
+                    {['90', '95', '100', '105', '110'].map((sc) => {
+                      const active = String(settings.ui_scale || '100') === sc;
+                      return (
+                        <button
+                          key={sc}
+                          type="button"
+                          onClick={() => onSaveSettings({ ui_scale: sc })}
+                          className="px-2.5 py-1 rounded-lg border text-[11px] font-mono cursor-pointer"
+                          style={
+                            active
+                              ? { backgroundColor: 'var(--desk-accent)', borderColor: 'var(--desk-accent)', color: 'var(--desk-accent-fg)', fontWeight: 600 }
+                              : { backgroundColor: 'var(--desk-card)', borderColor: 'var(--desk-border)' }
+                          }
+                        >
+                          {sc}%
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              {/* #27 Custom Accent Color Picker */}
+              <div className="p-3.5 rounded-2xl border space-y-2.5" style={{ backgroundColor: 'var(--desk-card-soft)', borderColor: 'var(--desk-border)' }}>
+                <div className="flex items-center justify-between">
+                  <div className="font-semibold">主题强调色调色盘（自定义主色）</div>
+                  {settings.custom_accent && (
+                    <button
+                      type="button"
+                      onClick={() => onSaveSettings({ custom_accent: '' })}
+                      className="text-[11px] underline cursor-pointer"
+                      style={{ color: 'var(--desk-muted)' }}
+                    >
+                      恢复皮肤默认
+                    </button>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {[
+                    { hex: '', label: '默认' },
+                    { hex: '#10b981', label: '森林绿' },
+                    { hex: '#3b82f6', label: '克莱因蓝' },
+                    { hex: '#6366f1', label: '星云紫' },
+                    { hex: '#f97316', label: '落日橙' },
+                    { hex: '#ec4899', label: '樱花粉' },
+                    { hex: '#06b6d4', label: '松石青' },
+                    { hex: '#e11d48', label: '绯红' },
+                  ].map((sw) => {
+                    const active = (settings.custom_accent || '') === sw.hex;
+                    return (
+                      <button
+                        key={sw.label}
+                        type="button"
+                        onClick={() => onSaveSettings({ custom_accent: sw.hex })}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border text-[11px] cursor-pointer transition"
+                        style={{
+                          backgroundColor: active ? 'var(--desk-accent-soft)' : 'var(--desk-card)',
+                          borderColor: active ? 'var(--desk-accent)' : 'var(--desk-border)',
+                          fontWeight: active ? 600 : 400,
+                        }}
+                      >
+                        <span
+                          className="w-3 h-3 rounded-full border border-black/15"
+                          style={{ backgroundColor: sw.hex || 'var(--desk-accent)' }}
+                        />
+                        <span>{sw.label}</span>
+                      </button>
+                    );
+                  })}
+                  <label className="inline-flex items-center gap-1 px-2 py-1 rounded-xl border text-[11px] cursor-pointer" style={{ backgroundColor: 'var(--desk-card)', borderColor: 'var(--desk-border)' }}>
+                    <input
+                      type="color"
+                      value={settings.custom_accent || '#6366f1'}
+                      onChange={(e) => onSaveSettings({ custom_accent: e.target.value })}
+                      className="w-4 h-4 rounded cursor-pointer border-0 bg-transparent p-0"
+                    />
+                    <span>自由取色</span>
+                  </label>
+                </div>
+              </div>
+
+              {/* #30 Homepage Modular Visibility & Layout Presets */}
+              <div className="p-3.5 rounded-2xl border space-y-2.5" style={{ backgroundColor: 'var(--desk-card-soft)', borderColor: 'var(--desk-border)' }}>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="font-semibold">主页模块自由显隐 & 排版预设</div>
+                  <div className="flex items-center gap-1">
+                    {[
+                      { label: '全能仪表盘', cfg: { news: true, topRow: true, goals: true, bottomRow: true } },
+                      { label: '极简专注台', cfg: { news: false, topRow: true, goals: false, bottomRow: true } },
+                      { label: '紧凑信息流', cfg: { news: true, topRow: true, goals: true, bottomRow: false } },
+                    ].map((pr) => (
+                      <button
+                        key={pr.label}
+                        type="button"
+                        onClick={() => onSaveSettings({ home_layout_json: JSON.stringify(pr.cfg) })}
+                        className="px-2 py-0.5 rounded-lg border text-[10px] font-medium cursor-pointer hover:opacity-85"
+                        style={{ backgroundColor: 'var(--desk-card)', borderColor: 'var(--desk-border)' }}
+                      >
+                        {pr.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                {(() => {
+                  let cur = { news: true, topRow: true, goals: true, bottomRow: true };
+                  try { cur = { ...cur, ...JSON.parse(settings.home_layout_json || '{}') }; } catch { /* ignore */ }
+                  const toggleKey = (k) => onSaveSettings({ home_layout_json: JSON.stringify({ ...cur, [k]: !cur[k] }) });
+                  return (
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                      {[
+                        { k: 'news', label: '每日要闻' },
+                        { k: 'topRow', label: '待办 · 总览 · 阅读' },
+                        { k: 'goals', label: '方向推进' },
+                        { k: 'bottomRow', label: '热力图 · 图表 · 复盘' },
+                      ].map((it) => (
+                        <button
+                          key={it.k}
+                          type="button"
+                          onClick={() => toggleKey(it.k)}
+                          className="px-2.5 py-1.5 rounded-xl border text-[11px] font-medium cursor-pointer transition flex items-center justify-between"
+                          style={
+                            cur[it.k]
+                              ? { backgroundColor: 'var(--desk-accent-soft)', borderColor: 'var(--desk-accent)', color: 'var(--desk-accent-strong)' }
+                              : { backgroundColor: 'var(--desk-card)', borderColor: 'var(--desk-border)', color: 'var(--desk-muted)' }
+                          }
+                        >
+                          <span className="truncate">{it.label}</span>
+                          <span>{cur[it.k] ? '✓' : '○'}</span>
+                        </button>
+                      ))}
+                    </div>
+                  );
+                })()}
+              </div>
+
+              {/* #10 Frameless TitleBar Window Controls Style */}
+              <div className="p-3.5 rounded-2xl border flex items-center justify-between gap-2" style={{ backgroundColor: 'var(--desk-card-soft)', borderColor: 'var(--desk-border)' }}>
+                <div>
+                  <div className="font-semibold">顶部窗口控制按钮风格（桌面端）</div>
+                  <div className="text-[11px]" style={{ color: 'var(--desk-muted)' }}>切换 Windows 极简图标或 macOS 三色圆点</div>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  {[
+                    { id: 'windows', label: 'Windows 极简' },
+                    { id: 'macos', label: 'macOS 三色点' },
+                  ].map((st) => {
+                    const active = (settings.window_controls_style || 'windows') === st.id;
+                    return (
+                      <button
+                        key={st.id}
+                        type="button"
+                        onClick={() => onSaveSettings({ window_controls_style: st.id })}
+                        className="px-3 py-1.5 rounded-xl border text-[11px] font-semibold cursor-pointer"
+                        style={
+                          active
+                            ? { backgroundColor: 'var(--desk-accent)', borderColor: 'var(--desk-accent)', color: 'var(--desk-accent-fg)' }
+                            : { backgroundColor: 'var(--desk-card)', borderColor: 'var(--desk-border)' }
+                        }
+                      >
+                        {st.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          ) : tab === 'ai' ? (
             <>
               <div className="space-y-1.5">
                 <div className="font-semibold">一键填充常见模型预设（标准 OpenAI 兼容协议）</div>
@@ -287,6 +671,76 @@ export default function SettingsModal({
                 >
                   <Download className="w-3.5 h-3.5" /> 下载全量 JSON
                 </a>
+                <a
+                  href="/api/system/logs"
+                  className="inline-flex items-center gap-1 px-3 py-2 rounded-xl border font-medium"
+                  style={{ backgroundColor: 'var(--desk-card-soft)', borderColor: 'var(--desk-border)', color: 'var(--desk-muted)' }}
+                  title="导出运行与错误诊断日志"
+                >
+                  <Download className="w-3.5 h-3.5" /> 导出诊断日志
+                </a>
+              </div>
+
+              {/* #4 In-App Update Check & #29 Onboarding Re-launch */}
+              <div className="p-3.5 rounded-2xl border space-y-2.5" style={{ backgroundColor: 'var(--desk-card-soft)', borderColor: 'var(--desk-border)' }}>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="font-semibold">软件更新与新手引导</div>
+                    <div className="text-[11px]" style={{ color: 'var(--desk-muted)' }}>
+                      系统已开启每日自动快照（滚动保留最近 14 份）；点击检查 GitHub 最新正式版
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {onOpenOnboarding && (
+                      <button
+                        type="button"
+                        onClick={() => { onClose(); onOpenOnboarding(); }}
+                        className="px-2.5 py-1.5 rounded-xl border text-[11px] font-medium cursor-pointer hover:opacity-85"
+                        style={{ backgroundColor: 'var(--desk-card)', borderColor: 'var(--desk-border)' }}
+                      >
+                        重新打开引导
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={checkingUpdate}
+                      onClick={async () => {
+                        if (!onCheckUpdate) return;
+                        setCheckingUpdate(true);
+                        try {
+                          const res = await onCheckUpdate();
+                          setUpdateInfo(res);
+                        } finally {
+                          setCheckingUpdate(false);
+                        }
+                      }}
+                      className="px-3 py-1.5 rounded-xl text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                      style={{ backgroundColor: 'var(--desk-accent)', color: 'var(--desk-accent-fg)' }}
+                    >
+                      {checkingUpdate ? '检查中...' : '检查 GitHub 更新'}
+                    </button>
+                  </div>
+                </div>
+                {updateInfo && (
+                  <div className="p-2.5 rounded-xl border text-[11px] flex items-center justify-between gap-2" style={{ backgroundColor: 'var(--desk-card)', borderColor: 'var(--desk-border)' }}>
+                    <span>
+                      {updateInfo.offline
+                        ? `当前版本 v${updateInfo.currentVersion}（暂无法连接 GitHub，请稍后重试）`
+                        : updateInfo.hasUpdate
+                          ? `🎉 发现新版 v${updateInfo.latestVersion}（当前 v${updateInfo.currentVersion}）`
+                          : `✅ 当前已是最新版本 v${updateInfo.currentVersion}`}
+                    </span>
+                    <a
+                      href={updateInfo.releaseUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="underline font-semibold shrink-0"
+                      style={{ color: 'var(--desk-accent-strong)' }}
+                    >
+                      前往 Releases →
+                    </a>
+                  </div>
+                )}
               </div>
 
               <div className="space-y-1.5 pt-2 border-t" style={{ borderColor: 'var(--desk-border)' }}>

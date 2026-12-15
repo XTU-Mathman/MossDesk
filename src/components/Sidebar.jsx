@@ -21,6 +21,8 @@ import {
   Trash2,
   Clock,
   Timer,
+  PanelLeftClose,
+  PanelLeftOpen,
 } from 'lucide-react';
 import { formatBytes, getIsoWeekNumber } from '../constants.js';
 
@@ -60,6 +62,16 @@ export default function Sidebar({
   const [now, setNow] = useState(() => new Date());
   const [calYear, setCalYear] = useState(() => Number(today.slice(0, 4)));
   const [calMonth, setCalMonth] = useState(() => Number(today.slice(5, 7)));
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    try { return localStorage.getItem('mossdesk_sidebar_collapsed') === '1'; } catch { return false; }
+  });
+  const toggleSidebarCollapse = () => {
+    setSidebarCollapsed((v) => {
+      const next = !v;
+      try { localStorage.setItem('mossdesk_sidebar_collapsed', next ? '1' : '0'); } catch { /* ignore */ }
+      return next;
+    });
+  };
 
   // Compact Pomodoro Focus Timer (Countdown + Countup)
   const [pomoMode, setPomoMode] = useState('focus'); // 'focus' | 'break' | 'countup'
@@ -78,6 +90,7 @@ export default function Sidebar({
           if (s <= 1) {
             setPomoRunning(false);
             if (pomoMode === 'focus') {
+              window.mossDesktop?.notify?.('🍅 专注完成！', '刚刚完成一个 25 分钟番茄，休息 5 分钟吧！');
               onLogSidebarFocus?.({
                 title: '侧边栏快速专注',
                 tag: '专注',
@@ -240,13 +253,20 @@ export default function Sidebar({
                 key={item.id}
                 type="button"
                 onClick={() => handleNav(item.action)}
-                className="w-9 h-9 rounded-xl flex items-center justify-center transition cursor-pointer hover:opacity-85"
+                className="relative w-9 h-9 rounded-xl flex items-center justify-center transition-all duration-200 cursor-pointer hover:scale-105"
                 style={{
                   backgroundColor: isActive ? 'var(--desk-accent-soft)' : 'transparent',
                   color: isActive ? 'var(--desk-accent-strong)' : 'var(--desk-muted)',
                 }}
                 title={item.title}
               >
+                {/* #17 Active Sliding Pill Indicator */}
+                {isActive && (
+                  <span
+                    className="absolute -left-1.5 top-2 bottom-2 w-[3.5px] rounded-r-full transition-all"
+                    style={{ backgroundColor: 'var(--desk-accent)' }}
+                  />
+                )}
                 <Icon className="w-4 h-4" />
               </button>
             );
@@ -254,6 +274,19 @@ export default function Sidebar({
         </div>
 
         <div className="flex flex-col items-center gap-2 w-full px-1.5">
+          {/* #18 Desktop Sidebar Collapse / Expand Toggle */}
+          <button
+            type="button"
+            onClick={toggleSidebarCollapse}
+            className="hidden lg:flex w-9 h-9 rounded-xl items-center justify-center transition cursor-pointer hover:opacity-80"
+            style={{
+              backgroundColor: sidebarCollapsed ? 'var(--desk-accent-soft)' : 'transparent',
+              color: sidebarCollapsed ? 'var(--desk-accent-strong)' : 'var(--desk-muted)',
+            }}
+            title={sidebarCollapsed ? '展开侧边信息栏' : '收起侧边栏（极简沉浸模式）'}
+          >
+            {sidebarCollapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
+          </button>
           <button
             type="button"
             onClick={onOpenSearch}
@@ -292,11 +325,15 @@ export default function Sidebar({
         />
       )}
 
-      {/* Main Sidebar Panel (Single clean Clock/Calendar + Tree + Safety Card) */}
+      {/* Main Sidebar Panel (#18 Collapsible on Desktop) */}
       <aside
         className={`${
-          mobileOpen ? 'flex fixed top-12 bottom-0 left-[52px] z-30 shadow-2xl' : 'hidden lg:flex'
-        } w-[264px] shrink-0 border-r flex-col justify-between p-3 gap-3`}
+          mobileOpen
+            ? 'flex fixed top-12 bottom-0 left-[52px] z-30 shadow-2xl'
+            : sidebarCollapsed
+              ? 'hidden'
+              : 'hidden lg:flex'
+        } w-[264px] shrink-0 border-r flex-col justify-between p-3 gap-3 transition-all`}
         style={{ backgroundColor: 'var(--desk-sidebar)', borderColor: 'var(--desk-border)' }}
       >
         <div className="space-y-3 overflow-y-auto desk-scrollbar pr-0.5 shrink-0 max-h-[66%]">
@@ -356,21 +393,27 @@ export default function Sidebar({
                 {Array.from({ length: daysInMonth }, (_, i) => i + 1).map((d) => {
                   const isToday = calYear === todayY && calMonth === todayM && d === todayD;
                   const sameMonthHeat = heatmap && heatmap.year === calYear && heatmap.month === calMonth;
-                  const hasDone = sameMonthHeat && (heatmap.days?.[d]?.done || 0) > 0;
+                  const doneNum = sameMonthHeat ? (heatmap.days?.[d]?.done || 0) : 0;
+                  const hasDone = doneNum > 0;
                   return (
                     <div
                       key={d}
-                      className="py-0.5 rounded-md flex flex-col items-center justify-center"
+                      title={hasDone ? `${calMonth}月${d}日：已完成 ${doneNum} 项` : `${calMonth}月${d}日`}
+                      className="py-0.5 rounded-md flex flex-col items-center justify-center relative"
                       style={
                         isToday
                           ? { backgroundColor: 'var(--desk-accent)', color: 'var(--desk-accent-fg)', fontWeight: 700 }
                           : { color: 'var(--desk-text)' }
                       }
                     >
-                      <span>{d}</span>
-                      {hasDone && !isToday && (
-                        <span className="w-1 h-1 rounded-full" style={{ backgroundColor: 'var(--desk-accent)' }} />
-                      )}
+                      <span className="leading-tight">{d}</span>
+                      <span
+                        className="w-1 h-1 rounded-full mt-0.5 transition-opacity"
+                        style={{
+                          backgroundColor: isToday ? 'var(--desk-accent-fg)' : 'var(--desk-accent)',
+                          opacity: hasDone ? 0.95 : 0,
+                        }}
+                      />
                     </div>
                   );
                 })}
@@ -413,15 +456,46 @@ export default function Sidebar({
               </div>
             </div>
             <div className="flex items-center justify-between gap-2">
-              <div className="min-w-0">
-                <div className="text-xl font-bold font-mono tabular-nums tracking-tight leading-none" style={{ color: pomoRunning ? 'var(--desk-accent-strong)' : 'var(--desk-text)' }}>
-                  {pomoMM}:{pomoSS}
-                </div>
-                {(pomoRunning || pomoElapsed > 0) && (
-                  <div className="text-[10px] font-mono tabular-nums mt-1" style={{ color: 'var(--desk-muted)' }}>
-                    {pomoMode === 'countup' ? '正计时进行中' : `正计时已过 ${elMM}:${elSS}`}
+              <div className="flex items-center gap-2 min-w-0">
+                {/* #20 Mini Circular Progress Ring */}
+                {(() => {
+                  const totalSec = pomoMode === 'focus' ? 25 * 60 : pomoMode === 'break' ? 5 * 60 : 3600;
+                  const progressFrac = pomoMode === 'countup'
+                    ? ((pomoSec % 3600) / 3600)
+                    : Math.max(0, Math.min(1, 1 - pomoSec / totalSec));
+                  const r = 13;
+                  const c = 2 * Math.PI * r;
+                  return (
+                    <div className="relative w-8 h-8 shrink-0 flex items-center justify-center">
+                      <svg viewBox="0 0 32 32" className="w-full h-full -rotate-90">
+                        <circle cx="16" cy="16" r={r} fill="none" stroke="var(--desk-border)" strokeWidth="2.8" />
+                        <circle
+                          cx="16"
+                          cy="16"
+                          r={r}
+                          fill="none"
+                          stroke="var(--desk-accent)"
+                          strokeWidth="2.8"
+                          strokeLinecap="round"
+                          strokeDasharray={`${c}`}
+                          strokeDashoffset={`${c * (1 - progressFrac)}`}
+                          className="transition-all duration-500"
+                        />
+                      </svg>
+                      <span className={`absolute text-[10px] ${pomoRunning ? 'animate-pulse' : ''}`}>🍅</span>
+                    </div>
+                  );
+                })()}
+                <div className="min-w-0">
+                  <div className="text-xl font-bold font-mono tabular-nums tracking-tight leading-none" style={{ color: pomoRunning ? 'var(--desk-accent-strong)' : 'var(--desk-text)' }}>
+                    {pomoMM}:{pomoSS}
                   </div>
-                )}
+                  {(pomoRunning || pomoElapsed > 0) && (
+                    <div className="text-[10px] font-mono tabular-nums mt-1" style={{ color: 'var(--desk-muted)' }}>
+                      {pomoMode === 'countup' ? '正计时进行中' : `正计时已过 ${elMM}:${elSS}`}
+                    </div>
+                  )}
+                </div>
               </div>
               <div className="flex items-center gap-1">
                 <button
@@ -610,37 +684,54 @@ export default function Sidebar({
           )}
 
           {deadlines.length === 0 ? (
-            <div className="flex-1 flex items-center justify-center text-[11px] text-center" style={{ color: 'var(--desk-muted)' }}>
-              点右上角「添加」设置事项截止年月日
+            /* #25 Refined Empty State */
+            <div className="flex-1 flex flex-col items-center justify-center gap-1.5 text-center py-2">
+              <div className="w-8 h-8 rounded-xl flex items-center justify-center" style={{ backgroundColor: 'var(--desk-accent-soft)', color: 'var(--desk-accent-strong)' }}>
+                <Clock className="w-4 h-4" />
+              </div>
+              <div className="text-[11px] font-medium" style={{ color: 'var(--desk-text)' }}>暂无重要截止日期</div>
+              <button
+                type="button"
+                onClick={() => setDlOpen(true)}
+                className="text-[10px] px-2.5 py-0.5 rounded-full font-semibold cursor-pointer hover:opacity-85"
+                style={{ backgroundColor: 'var(--desk-accent-soft)', color: 'var(--desk-accent-strong)' }}
+              >
+                + 设定目标倒计时
+              </button>
             </div>
           ) : (
             <div className="space-y-1.5 flex-1 overflow-y-auto desk-scrollbar pr-0.5">
               {deadlines.map((d) => {
                 const left = getDaysLeft(d.date);
-                const urgent = left !== null && left >= 0 && left <= 7;
+                const critical = left !== null && left >= 0 && left <= 3;
+                const warning = left !== null && left > 3 && left <= 7;
                 const passed = left !== null && left < 0;
+                const badgeStyle = passed || critical
+                  ? { backgroundColor: 'rgba(239, 68, 68, 0.14)', color: '#dc2626', border: '1px solid rgba(239, 68, 68, 0.25)' }
+                  : warning
+                    ? { backgroundColor: 'rgba(245, 158, 11, 0.16)', color: '#b45309', border: '1px solid rgba(245, 158, 11, 0.3)' }
+                    : { backgroundColor: 'var(--desk-accent-soft)', color: 'var(--desk-accent-strong)', border: '1px solid transparent' };
+                const tintBg = critical
+                  ? 'linear-gradient(90deg, rgba(239,68,68,0.08) 0%, var(--desk-card-soft) 100%)'
+                  : warning
+                    ? 'linear-gradient(90deg, rgba(245,158,11,0.08) 0%, var(--desk-card-soft) 100%)'
+                    : 'var(--desk-card-soft)';
                 return (
                   <div
                     key={d.id}
-                    className="group flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl border text-xs"
-                    style={{ backgroundColor: 'var(--desk-card-soft)', borderColor: 'var(--desk-border)' }}
+                    className="group flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl border text-xs transition hover:-translate-y-0.5"
+                    style={{ background: tintBg, borderColor: critical ? 'rgba(239,68,68,0.35)' : 'var(--desk-border)' }}
                   >
                     <div className="min-w-0 flex-1">
-                      <div className="font-medium truncate text-[11px]">{d.title}</div>
+                      <div className="font-semibold truncate text-[11px] flex items-center gap-1.5">
+                        {critical && <span className="w-1.5 h-1.5 rounded-full bg-red-500 pulse-dot shrink-0" />}
+                        <span className="truncate">{d.title}</span>
+                      </div>
                       <div className="text-[10px] tabular-nums" style={{ color: 'var(--desk-muted)' }}>{d.date}</div>
                     </div>
                     <div className="flex items-center gap-1 shrink-0">
-                      <span
-                        className="px-1.5 py-0.5 rounded-md text-[10px] font-bold tabular-nums"
-                        style={
-                          passed
-                            ? { backgroundColor: '#fdecec', color: '#b84242' }
-                            : urgent
-                              ? { backgroundColor: '#fef3c7', color: '#b45309' }
-                              : { backgroundColor: 'var(--desk-accent-soft)', color: 'var(--desk-accent-strong)' }
-                        }
-                      >
-                        {left === 0 ? '今天' : left > 0 ? `还有 ${left} 天` : `已过 ${Math.abs(left)} 天`}
+                      <span className="px-1.5 py-0.5 rounded-lg text-[10px] font-bold tabular-nums" style={badgeStyle}>
+                        {left === 0 ? '今天截止' : left > 0 ? `剩 ${left} 天` : `已过 ${Math.abs(left)} 天`}
                       </span>
                       <button
                         type="button"

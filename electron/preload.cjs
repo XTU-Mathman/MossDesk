@@ -20,6 +20,7 @@ contextBridge.exposeInMainWorld('mossDesktop', {
   captureRect: (rect) => ipcRenderer.invoke('desktop:capture-rect', rect),
   setTaskbarProgress: (pct) => ipcRenderer.invoke('focus:taskbar-progress', pct),
   notifyDesktop: (title, body) => ipcRenderer.invoke('focus:notify', { title, body }),
+  notify: (title, body) => ipcRenderer.invoke('focus:notify', { title, body }),
   openMiniFocus: (state) => ipcRenderer.invoke('focus:mini-open', state),
   updateMiniFocus: (state) => ipcRenderer.invoke('focus:mini-update', state),
   closeMiniFocus: () => ipcRenderer.invoke('focus:mini-close'),
