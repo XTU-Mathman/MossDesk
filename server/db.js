@@ -329,6 +329,14 @@ export function initDatabase() {
       writing_done INTEGER NOT NULL DEFAULT 0
     );
 
+    CREATE TABLE IF NOT EXISTS file_folders (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      icon TEXT DEFAULT '📁',
+      color TEXT DEFAULT '#5e8b49',
+      created_at TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS task_sets (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       module TEXT NOT NULL,
@@ -395,6 +403,14 @@ export function initDatabase() {
       focus_date TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS file_ai_messages (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      file_id INTEGER NOT NULL,
+      role TEXT NOT NULL,
+      content TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
     CREATE INDEX IF NOT EXISTS idx_course_episodes_course ON course_episodes(course_id);
     CREATE INDEX IF NOT EXISTS idx_course_notes_course ON course_notes(course_id);
     CREATE INDEX IF NOT EXISTS idx_course_subtitles_course ON course_subtitles(course_id, ep_index);
@@ -403,6 +419,7 @@ export function initDatabase() {
     CREATE INDEX IF NOT EXISTS idx_course_study_logs_date ON course_study_logs(study_date);
     CREATE INDEX IF NOT EXISTS idx_english_vocab_exam_review ON english_vocab(exam, next_review_date);
     CREATE INDEX IF NOT EXISTS idx_focus_sessions_date ON focus_sessions(focus_date);
+    CREATE INDEX IF NOT EXISTS idx_file_ai_messages_file ON file_ai_messages(file_id);
   `);
 
   migrateBookshelfColumns(db);
@@ -601,6 +618,14 @@ function migrateBookshelfColumns(db) {
   if (!tCols.has('is_daily')) db.exec('ALTER TABLE tasks ADD COLUMN is_daily INTEGER NOT NULL DEFAULT 0');
   const tsCols = new Set(db.prepare('PRAGMA table_info(task_sets)').all().map((c) => c.name));
   if (!tsCols.has('is_archived')) db.exec('ALTER TABLE task_sets ADD COLUMN is_archived INTEGER NOT NULL DEFAULT 0');
+  const fCols = new Set(db.prepare('PRAGMA table_info(files)').all().map((c) => c.name));
+  if (!fCols.has('folder_id')) db.exec('ALTER TABLE files ADD COLUMN folder_id INTEGER NOT NULL DEFAULT 0');
+  if (!fCols.has('tags_json')) db.exec("ALTER TABLE files ADD COLUMN tags_json TEXT DEFAULT '[]'");
+  if (!fCols.has('is_starred')) db.exec('ALTER TABLE files ADD COLUMN is_starred INTEGER NOT NULL DEFAULT 0');
+  if (!fCols.has('notes')) db.exec("ALTER TABLE files ADD COLUMN notes TEXT DEFAULT ''");
+  if (!fCols.has('deleted_at')) db.exec("ALTER TABLE files ADD COLUMN deleted_at TEXT DEFAULT ''");
+  if (!fCols.has('sha256')) db.exec("ALTER TABLE files ADD COLUMN sha256 TEXT DEFAULT ''");
+  if (!fCols.has('last_opened_at')) db.exec("ALTER TABLE files ADD COLUMN last_opened_at TEXT DEFAULT ''");
   if (!tCols.has('last_done_date')) db.exec("ALTER TABLE tasks ADD COLUMN last_done_date TEXT DEFAULT ''");
   if (!tCols.has('task_set_id')) db.exec('ALTER TABLE tasks ADD COLUMN task_set_id INTEGER NOT NULL DEFAULT 0');
   if (!tCols.has('subtasks_json')) db.exec("ALTER TABLE tasks ADD COLUMN subtasks_json TEXT DEFAULT '[]'");

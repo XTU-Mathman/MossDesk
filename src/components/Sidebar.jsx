@@ -179,8 +179,7 @@ export default function Sidebar({
     { id: 'bookshelf', icon: Library, title: '我的书库（书架）', action: () => onSelectTab('bookshelf') },
     { id: 'courses', icon: PlayCircle, title: '在线课程（本地视频 / B站 / 网课）', action: () => onSelectTab('courses') },
     { id: 'english', icon: Languages, title: '英语学习（雅思 / 四六级）', action: () => onSelectTab('english') },
-    { id: 'files', icon: FolderOpen, title: '文件资料库（上传与预览）', action: () => onSelectTab('files') },
-    { id: 'knowledge', icon: BookOpen, title: '我的知识库（Markdown 笔记）', action: () => onSelectTab('knowledge') },
+    { id: 'files', icon: FolderOpen, title: '资料与知识库（文件预览 / AI问答 / Markdown 笔记）', action: () => onSelectTab('files') },
     { id: 'ai', icon: Sparkles, title: 'AI 助手', action: () => onOpenAiDrawer() },
   ];
 

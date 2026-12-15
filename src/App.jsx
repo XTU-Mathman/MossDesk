@@ -18,7 +18,6 @@ import CoursesView from './components/CoursesView.jsx';
 import EnglishView from './components/EnglishView.jsx';
 import FocusStudioView from './components/FocusStudioView.jsx';
 import BookReaderModal from './components/BookReaderModal.jsx';
-import KnowledgeView from './components/KnowledgeView.jsx';
 import TasksGoalsView from './components/TasksGoalsView.jsx';
 import AiDrawer from './components/AiDrawer.jsx';
 import SettingsModal from './components/SettingsModal.jsx';
@@ -36,6 +35,7 @@ export default function App() {
   const [previewFile, setPreviewFile] = useState(null);
   const [quickReaderBook, setQuickReaderBook] = useState(null);
   const [pendingCourseJump, setPendingCourseJump] = useState(null);
+  const [pendingNoteJump, setPendingNoteJump] = useState(null);
 
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [aiDrawerOpen, setAiDrawerOpen] = useState(false);
@@ -430,11 +430,11 @@ export default function App() {
     }
   };
 
-  const handleUploadFiles = async (fileList, moduleName) => {
+  const handleUploadFiles = async (fileList, moduleName, folderId = 0) => {
     setUploading(true);
     try {
       for (const file of Array.from(fileList)) {
-        await api.uploadFile(file, { moduleName });
+        await api.uploadFile(file, { moduleName, folderId });
       }
       await refreshAll(data?.heatmap?.year, data?.heatmap?.month);
       showToast(`已成功保存 ${fileList.length} 个原文件到本地资料库`);
@@ -659,8 +659,7 @@ export default function App() {
     tasks: '01 Tasks & OKR / 任务与目标',
     focus: '02 Focus / 番茄专注自习室',
     bookshelf: '我的书库 / 私人书架',
-    files: '04 文件资料库 / 上传与预览',
-    knowledge: '03 我的知识库 / Markdown 笔记',
+    files: '03 资料与知识库 / 文件预览 · AI问答 · Markdown 笔记',
     goals: '00 Home / 目标管理 (OKR)',
     research: '02 Modules / 学习',
     reading: '02 Modules / 语言',
@@ -740,12 +739,12 @@ export default function App() {
         <main
           id="mossMainCanvas"
           className={`flex-1 min-w-0 min-h-0 p-2.5 sm:p-3 flex flex-col gap-2.5 desk-scrollbar ${
-            activeTab === 'overview' || activeTab === 'tasks' || activeTab === 'goals'
+            activeTab === 'overview' || activeTab === 'tasks' || activeTab === 'goals' || activeTab === 'files'
               ? 'overflow-y-auto xl:overflow-hidden'
               : 'overflow-y-auto'
           }`}
         >
-          {activeTab !== 'tasks' && activeTab !== 'goals' && (
+          {activeTab !== 'tasks' && activeTab !== 'goals' && activeTab !== 'files' && (
             <HeroBanner
               theme={theme}
               quote={data.settings?.quote || '坚冰还盖着北海的时候，我看见了怒放的梅花'}
@@ -849,6 +848,10 @@ export default function App() {
           ) : activeTab === 'files' ? (
             <FileVaultView
               files={data.files}
+              trashedFiles={data.trashedFiles || []}
+              fileFolders={data.fileFolders || []}
+              savedFileGroups={data.settings?.file_groups_json || ''}
+              onSaveFileGroups={(list) => handleSaveSettings({ file_groups_json: JSON.stringify(list) })}
               dataDir={data.storageStats?.dataDir}
               uploading={uploading}
               summarizingId={summarizingId}
@@ -858,17 +861,24 @@ export default function App() {
               onUpdateFile={handleUpdateFile}
               onDeleteFile={handleDeleteFile}
               onSummarizeFile={handleSummarizeFile}
+              onRefreshAll={() => refreshAll(data?.heatmap?.year, data?.heatmap?.month)}
+              onNotify={showToast}
+              aiConfigured={data.aiConfigured}
+              aiModel={data.settings?.ai_model || ''}
+              onOpenAiSettings={() => { setSettingsTab('ai'); setSettingsOpen(true); }}
+              onJumpKnowledgeNote={(note) => {
+                if (note?.folder) setSelectedFolder(note.folder);
+              }}
               onAttachToTask={(fid) => {
                 setPreselectedFileId(fid);
                 setActiveTab('overview');
                 showToast('已选中该文件，可直接填写任务标题并创建');
               }}
-            />
-          ) : activeTab === 'knowledge' ? (
-            <KnowledgeView
+              initialNoteJump={pendingNoteJump}
+              onClearInitialNoteJump={() => setPendingNoteJump(null)}
               notes={data.notes}
-              selectedFolder={selectedFolder}
-              onSelectFolder={setSelectedFolder}
+              selectedNoteFolder={selectedFolder}
+              onSelectNoteFolder={setSelectedFolder}
               onCreateNote={handleCreateNote}
               onUpdateNote={handleUpdateNote}
               onDeleteNote={handleDeleteNote}
@@ -1020,7 +1030,11 @@ export default function App() {
         onJumpTask={(t) => { setFocusDate(t.due_date); setActiveTab('tasks'); }}
         onJumpBook={() => setActiveTab('bookshelf')}
         onJumpFile={(f) => { setActiveTab('files'); setPreviewFile(f); }}
-        onJumpNote={(n) => { setSelectedFolder(n.folder); setActiveTab('knowledge'); }}
+        onJumpNote={(n) => {
+          setSelectedFolder(n.folder || '全部');
+          setPendingNoteJump({ id: n.id, folder: n.folder || '全部', ts: Date.now() });
+          setActiveTab('files');
+        }}
       />
 
       {quickReaderBook && (

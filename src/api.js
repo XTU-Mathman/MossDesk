@@ -144,7 +144,7 @@ export const api = {
   deleteFocusSession: (id) => request(`/api/focus/sessions/${id}`, { method: 'DELETE' }),
   runFocusAiCoach: () => request('/api/focus/ai-coach', { method: 'POST', body: '{}' }),
 
-  uploadFile(file, { moduleName = '学习', category = 'auto', onProgress } = {}) {
+  uploadFile(file, { moduleName = '学习', category = 'auto', folderId = 0, onProgress } = {}) {
     if (typeof onProgress === 'function' && typeof XMLHttpRequest !== 'undefined') {
       return new Promise((resolve, reject) => {
         const xhr = new XMLHttpRequest();
@@ -153,6 +153,7 @@ export const api = {
         xhr.setRequestHeader('x-filename', encodeURIComponent(file.name));
         xhr.setRequestHeader('x-module', encodeURIComponent(moduleName));
         xhr.setRequestHeader('x-category', encodeURIComponent(category));
+        xhr.setRequestHeader('x-folder-id', String(folderId || 0));
         xhr.setRequestHeader('x-mime', file.type || 'application/octet-stream');
         xhr.upload.onprogress = (ev) => {
           if (ev.lengthComputable) {
@@ -180,6 +181,7 @@ export const api = {
         'x-filename': encodeURIComponent(file.name),
         'x-module': encodeURIComponent(moduleName),
         'x-category': encodeURIComponent(category),
+        'x-folder-id': String(folderId || 0),
         'x-mime': file.type || 'application/octet-stream',
       },
       body: file,
@@ -190,7 +192,36 @@ export const api = {
     });
   },
   updateFile: (id, patch) => request(`/api/files/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
-  deleteFile: (id) => request(`/api/files/${id}`, { method: 'DELETE' }),
+  deleteFile: (id, permanent = false) => request(`/api/files/${id}${permanent ? '?permanent=1' : ''}`, { method: 'DELETE' }),
+  restoreFile: (id) => request(`/api/files/${id}/restore`, { method: 'POST', body: '{}' }),
+  emptyFileTrash: () => request('/api/files/empty-trash', { method: 'POST', body: '{}' }),
+  createFileFolder: (payload) => request('/api/file-folders', { method: 'POST', body: JSON.stringify(payload) }),
+  updateFileFolder: (id, patch) => request(`/api/file-folders/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+  deleteFileFolder: (id) => request(`/api/file-folders/${id}`, { method: 'DELETE' }),
+  batchFileAction: (payload) => request('/api/files/batch-action', { method: 'POST', body: JSON.stringify(payload) }),
+  getFileOfficePreview: (id) => request(`/api/files/${id}/office-preview`),
+  getFileDuplicates: () => request('/api/files/duplicates'),
+  getFileStorageAnalytics: () => request('/api/files/storage-analytics'),
+  getFileAiChat: (id) => request(`/api/files/${id}/ai-chat`),
+  sendFileAiChat: (id, message) => request(`/api/files/${id}/ai-chat`, { method: 'POST', body: JSON.stringify({ message }) }),
+  clearFileAiChat: (id) => request(`/api/files/${id}/ai-chat`, { method: 'DELETE' }),
+  classifyFileWithAi: (id, apply = true) => request(`/api/files/${id}/ai-classify`, { method: 'POST', body: JSON.stringify({ apply }) }),
+  extractFileToKbNote: (id) => request(`/api/files/${id}/ai-to-note`, { method: 'POST', body: '{}' }),
+  async downloadBatchFilesZip(ids) {
+    const res = await fetch('/api/files/batch-zip', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids }),
+    });
+    if (!res.ok) throw new Error('打包下载失败');
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `MossDesk_资料打包_${new Date().toISOString().slice(0, 10)}.zip`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  },
 
   createNote: (payload) => request('/api/notes', { method: 'POST', body: JSON.stringify(payload) }),
   updateNote: (id, patch) => request(`/api/notes/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),

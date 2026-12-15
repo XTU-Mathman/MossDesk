@@ -1,5 +1,8 @@
+import path from 'node:path';
+import fs from 'node:fs';
 import { getSettingsMap, getTodayStr, getWeekBounds } from './db.js';
 import { buildBookContextSliceAsync, extractFullTextForFile } from './bookText.js';
+import { parseOfficeFilePreview } from './officePreview.js';
 
 export function isLocalEndpoint(baseUrl = '') {
   return /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?/i.test(String(baseUrl).trim());
@@ -1457,4 +1460,412 @@ export async function runEnglishAi(db, payload = {}) {
   }
 
   throw new Error(`不支持的英语 AI 模式: ${mode}`);
+}
+
+// =========================================================================
+// File Vault AI Suite: #20 Chat with File, #21 Auto-Tag & Classify, #23 Extract to KB Note
+// =========================================================================
+
+async function getFileTextForAi(db, dataDir, file) {
+  let text = '';
+  try {
+    const extracted = await extractFullTextForFile(db, dataDir, file);
+    text = String(extracted?.text || file.extracted_text || '').trim();
+  } catch {
+    text = String(file.extracted_text || '').trim();
+  }
+
+  // Fallback for Office files (.docx, .xlsx, .csv, .tsv)
+  if (!text && file.rel_path) {
+    const lower = String(file.original_name || '').toLowerCase();
+    if (/\.(docx|xlsx|csv|tsv)$/.test(lower)) {
+      const absPath = path.resolve(dataDir, file.rel_path);
+      if (fs.existsSync(absPath)) {
+        try {
+          const parsed = await parseOfficeFilePreview(absPath, file.original_name);
+          if (parsed?.kind === 'docx' && Array.isArray(parsed.paragraphs)) {
+            text = parsed.paragraphs.map((p) => (p.isHeading ? `## ${p.text}` : p.text)).join('\n');
+          } else if (parsed?.kind === 'spreadsheet' && Array.isArray(parsed.sheets)) {
+            text = parsed.sheets
+              .slice(0, 3)
+              .map((sh) => `### Sheet: ${sh.name}\n${(sh.rows || []).slice(0, 80).map((r) => r.join(' | ')).join('\n')}`)
+              .join('\n\n');
+          }
+          if (text) {
+            db.prepare('UPDATE files SET extracted_text = ? WHERE id = ?').run(text.slice(0, 120000), file.id);
+          }
+        } catch {
+          // ignore parse failure
+        }
+      }
+    }
+  }
+  return text;
+}
+
+function localFileQaFallback(file, content, question) {
+  const q = String(question || '').trim();
+  if (!content) {
+    return [
+      `> 当前未配置 AI 大模型接口（本地智能检索模式）。`,
+      '',
+      `文件 **${file.original_name}** 暂未提取到可读正文（可能是图片、音视频或扫描件）。`,
+      file.notes ? `- **已有备注**：${file.notes}` : '',
+      file.ai_summary ? `- **已有摘要**：${file.ai_summary}` : '',
+      `- 建议在右上角「设置 → AI 接口配置」填入 DeepSeek / 通义千问 / Gemini / Ollama 后解锁完整大模型问答。`,
+    ].filter(Boolean).join('\n');
+  }
+
+  const paragraphs = content
+    .split(/\n{2,}|\r?\n/)
+    .map((p) => p.trim())
+    .filter((p) => p.length >= 12);
+
+  // Extract keywords (Chinese 2+ chars or English words 2+ chars)
+  const tokens = Array.from(new Set(
+    q.toLowerCase().match(/[\u4e00-\u9fa5]{2,}|[a-z0-9_]{2,}/g) || [],
+  )).filter((t) => !['什么', '怎么', '哪些', '一下', '帮我', '总结', '概括', '核心', '要点', '文件', '内容', '请问', '这个'].includes(t));
+
+  if (tokens.length === 0 || /总结|概括|要点|大纲|提炼|核心/.test(q)) {
+    const headings = paragraphs.filter((p) => /^#{1,4}\s|^[一二三四五六七八九十]+[、.]|^\d+[.、]/.test(p)).slice(0, 8);
+    const intro = paragraphs.slice(0, 5);
+    return [
+      `### 📄 《${file.original_name}》本地快速要点提炼`,
+      `> 当前处于**本地离线检索模式**（配置 AI API Key 后可进行深度推理问答）`,
+      '',
+      headings.length ? `**文档结构脉络：**\n${headings.map((h) => `- ${h.replace(/^#+\s*/, '').slice(0, 120)}`).join('\n')}` : '',
+      `**前文核心片段：**`,
+      ...intro.map((p) => `- ${p.slice(0, 180)}${p.length > 180 ? '…' : ''}`),
+    ].filter(Boolean).join('\n\n');
+  }
+
+  const scored = paragraphs
+    .map((p) => {
+      const lower = p.toLowerCase();
+      let score = 0;
+      for (const tk of tokens) {
+        if (lower.includes(tk)) score += tk.length >= 3 ? 3 : 2;
+      }
+      return { p, score };
+    })
+    .filter((x) => x.score > 0)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 5);
+
+  if (scored.length === 0) {
+    return [
+      `> 当前处于**本地离线检索模式**，未在《${file.original_name}》正文中精确匹配到关键词「${tokens.join('、')}」。`,
+      '',
+      `可以尝试换一个文档中出现的术语提问，或在右上角「设置」配置 AI 大模型以支持语义理解问答。`,
+    ].join('\n');
+  }
+
+  return [
+    `### 🔍 在《${file.original_name}》中找到 ${scored.length} 处相关原文（本地检索模式）`,
+    ...scored.map((s, idx) => `${idx + 1}. ${s.p.slice(0, 260)}${s.p.length > 260 ? '…' : ''}`),
+    '',
+    `> 提示：配置 AI API Key 后，可基于以上原文为你做深度解读、推导与对比。`,
+  ].join('\n\n');
+}
+
+export async function chatFileWithAi(db, dataDir, fileId, userMessage) {
+  const file = db.prepare('SELECT * FROM files WHERE id = ?').get(fileId);
+  if (!file) throw new Error('文件不存在');
+  const question = String(userMessage || '').trim();
+  if (!question) throw new Error('请输入提问内容');
+
+  const nowIso = new Date().toISOString();
+  const uInfo = db.prepare('INSERT INTO file_ai_messages (file_id, role, content, created_at) VALUES (?, ?, ?, ?)')
+    .run(fileId, 'user', question, nowIso);
+  const userMsgRow = db.prepare('SELECT * FROM file_ai_messages WHERE id = ?').get(uInfo.lastInsertRowid);
+
+  const content = await getFileTextForAi(db, dataDir, file);
+  const settings = getSettingsMap(db);
+  let reply = '';
+  let mode = 'local';
+
+  if (isAiConfigured(settings)) {
+    const historyRows = db.prepare('SELECT role, content FROM file_ai_messages WHERE file_id = ? AND id < ? ORDER BY id DESC LIMIT 10')
+      .all(fileId, uInfo.lastInsertRowid)
+      .reverse();
+
+    const docContext = content
+      ? `文件名称：${file.original_name}\n分组：${file.module || '未分组'}\n备注：${file.notes || '无'}\n正文内容（截取前 14000 字）：\n\n${content.slice(0, 14000)}`
+      : `文件名称：${file.original_name}（类型：${file.category}，大小：${file.size_bytes} 字节）。备注：${file.notes || '无'}。摘要：${file.ai_summary || '无'}。该文件暂无可提取的纯文本。`;
+
+    try {
+      reply = await callChatCompletions({
+        baseUrl: settings.ai_base_url,
+        apiKey: settings.ai_api_key,
+        model: settings.ai_model,
+        messages: [
+          {
+            role: 'system',
+            content: '你是严谨高效的「本地资料库 AI 文档阅读助手」。请严格依据提供的文档内容回答用户问题，使用清晰的中文 Markdown（必要时可用 LaTeX 公式），引用原文关键论点或数据，绝不编造文档中不存在的事实。',
+          },
+          { role: 'user', content: `以下是当前正在查阅的资料文档：\n\n${docContext}` },
+          { role: 'assistant', content: `好的，我已完整阅读《${file.original_name}》，请直接提问。` },
+          ...historyRows.map((m) => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: m.content })),
+          { role: 'user', content: question },
+        ],
+        temperature: 0.35,
+        maxTokens: 1400,
+      });
+      mode = 'ai';
+    } catch {
+      reply = localFileQaFallback(file, content, question);
+      mode = 'local';
+    }
+  } else {
+    reply = localFileQaFallback(file, content, question);
+  }
+
+  const aInfo = db.prepare('INSERT INTO file_ai_messages (file_id, role, content, created_at) VALUES (?, ?, ?, ?)')
+    .run(fileId, 'assistant', reply, new Date().toISOString());
+  const assistantMsgRow = db.prepare('SELECT * FROM file_ai_messages WHERE id = ?').get(aInfo.lastInsertRowid);
+
+  return { userMessage: userMsgRow, assistantMessage: assistantMsgRow, mode };
+}
+
+function localClassifyFile(file, content, customGroups, folders) {
+  const name = String(file.original_name || '');
+  const ext = (name.toLowerCase().match(/\.([a-z0-9]+)$/) || ['', ''])[1];
+  const sample = `${name}\n${content.slice(0, 2500)}`.toLowerCase();
+
+  const tags = [];
+  const rules = [
+    [/数据库|sql|mysql|postgres|范式|索引|事务/, '数据库'],
+    [/机器学习|深度学习|神经网络|transformer|llm|大模型|ai|gpt/, 'AI与深度学习'],
+    [/论文|abstract|methodology|experiment|arxiv|ieee|cvpr|neurips/, '学术论文'],
+    [/雅思|ielts|托福|toefl|四级|六级|cet4|cet6|english|词汇/, '英语备考'],
+    [/算法|数据结构|leetcode|动态规划|图论|复杂度/, '算法'],
+    [/数学|微积分|线性代数|概率论|矩阵|定理|证明/, '数学'],
+    [/简历|resume|cv|面试|offer|求职/, '求职简历'],
+    [/合同|协议|发票|报销|预算|财务|账单/, '财务文档'],
+    [/计划|方案|报告|总结|周报|复盘|okr/, '计划复盘'],
+    [/笔记|复习|重点|考点|讲义|课件|题库/, '学习笔记'],
+  ];
+  for (const [re, label] of rules) {
+    if (re.test(sample) && !tags.includes(label)) tags.push(label);
+    if (tags.length >= 3) break;
+  }
+
+  const extTagMap = {
+    pdf: 'PDF文档',
+    md: 'Markdown',
+    docx: 'Word文档',
+    xlsx: 'Excel表格',
+    csv: '数据表格',
+    py: 'Python代码',
+    js: 'JavaScript',
+    ts: 'TypeScript',
+    png: '图片素材',
+    jpg: '图片素材',
+    jpeg: '图片素材',
+    mp4: '视频资料',
+    mp3: '音频资料',
+  };
+  if (extTagMap[ext] && !tags.includes(extTagMap[ext])) tags.push(extTagMap[ext]);
+  if (tags.length === 0) tags.push('待整理');
+
+  // Match best custom group
+  let recommendedGroup = file.module && file.module !== '未分组' ? file.module : '';
+  if (!recommendedGroup) {
+    if (['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg'].includes(ext) && customGroups.includes('图片素材')) {
+      recommendedGroup = '图片素材';
+    } else if (['pdf', 'docx', 'xlsx', 'csv', 'md', 'txt'].includes(ext) && customGroups.includes('文档归档')) {
+      recommendedGroup = '文档归档';
+    } else {
+      recommendedGroup = customGroups[0] || '常用资料';
+    }
+  }
+
+  // Match folder by name similarity
+  let matchedFolderId = Number(file.folder_id || 0);
+  if (!matchedFolderId && folders.length > 0) {
+    for (const fl of folders) {
+      const fn = String(fl.name || '').toLowerCase();
+      if (fn && (sample.includes(fn) || tags.some((t) => t.toLowerCase().includes(fn)))) {
+        matchedFolderId = fl.id;
+        break;
+      }
+    }
+  }
+
+  // Extract 1-sentence remark
+  const firstLine = content
+    .split(/\r?\n/)
+    .map((l) => l.replace(/^[#>*\-\s]+/, '').trim())
+    .find((l) => l.length >= 10 && l.length <= 140);
+  const notes = firstLine
+    ? `核心内容：${firstLine.slice(0, 100)}`
+    : `本地自动归类（${tags.join(' / ')}）`;
+
+  return { tags: tags.slice(0, 4), group: recommendedGroup, folder_id: matchedFolderId, notes };
+}
+
+export async function classifyFileWithAi(db, dataDir, fileId, apply = true) {
+  const file = db.prepare('SELECT * FROM files WHERE id = ?').get(fileId);
+  if (!file) throw new Error('文件不存在');
+
+  const settings = getSettingsMap(db);
+  let customGroups = ['常用资料', '文档归档', '图片素材'];
+  try {
+    const parsed = JSON.parse(settings.file_groups_json || '[]');
+    if (Array.isArray(parsed) && parsed.length) customGroups = parsed.map(String).filter(Boolean);
+  } catch { /* ignore */ }
+  const folders = db.prepare('SELECT id, name, icon FROM file_folders ORDER BY id ASC').all();
+  const content = await getFileTextForAi(db, dataDir, file);
+
+  let suggestion;
+  let mode = 'local';
+
+  if (isAiConfigured(settings)) {
+    try {
+      const folderCtx = folders.length
+        ? folders.map((f) => `${f.id}:${f.name}`).join('、')
+        : '无';
+      const raw = await callChatCompletions({
+        baseUrl: settings.ai_base_url,
+        apiKey: settings.ai_api_key,
+        model: settings.ai_model,
+        messages: [
+          {
+            role: 'system',
+            content: '你是个人资料库智能归类专家。请根据文件名与内容片段，给出精准标签（2~4个简短中文标签，不含#号）、推荐分组（优先从用户已有分组中选择）与文件夹ID（若不匹配填0）以及一句30~60字中文核心备注。严格只输出JSON：{"tags":["标签1","标签2"],"group":"分组名","folder_id":0,"notes":"一句话备注"}',
+          },
+          {
+            role: 'user',
+            content: [
+              `文件名：${file.original_name}`,
+              `用户已有分组：${customGroups.join('、')}`,
+              `用户已有文件夹(id:名称)：${folderCtx}`,
+              `正文片段：\n${content.slice(0, 4000) || '（无正文，仅凭文件名与类型推断）'}`,
+            ].join('\n'),
+          },
+        ],
+        temperature: 0.25,
+        maxTokens: 350,
+      });
+      const parsed = extractJsonFromText(raw);
+      const validFolderIds = new Set(folders.map((f) => f.id));
+      suggestion = {
+        tags: Array.isArray(parsed.tags)
+          ? parsed.tags.map((t) => String(t || '').trim().replace(/^#/, '').slice(0, 16)).filter(Boolean).slice(0, 4)
+          : [],
+        group: String(parsed.group || '').trim().slice(0, 20) || customGroups[0] || '常用资料',
+        folder_id: validFolderIds.has(Number(parsed.folder_id)) ? Number(parsed.folder_id) : Number(file.folder_id || 0),
+        notes: String(parsed.notes || '').trim().slice(0, 160),
+      };
+      if (suggestion.tags.length === 0) {
+        suggestion = localClassifyFile(file, content, customGroups, folders);
+      } else {
+        mode = 'ai';
+      }
+    } catch {
+      suggestion = localClassifyFile(file, content, customGroups, folders);
+    }
+  } else {
+    suggestion = localClassifyFile(file, content, customGroups, folders);
+  }
+
+  let updatedFile = file;
+  if (apply) {
+    let existingTags = [];
+    try { existingTags = JSON.parse(file.tags_json || '[]'); } catch { existingTags = []; }
+    const mergedTags = Array.from(new Set([...(Array.isArray(existingTags) ? existingTags : []), ...suggestion.tags])).slice(0, 10);
+    const nextModule = suggestion.group || file.module || '未分组';
+    const nextFolderId = suggestion.folder_id || Number(file.folder_id || 0);
+    const nextNotes = file.notes?.trim() ? file.notes : suggestion.notes;
+
+    db.prepare('UPDATE files SET tags_json = ?, module = ?, folder_id = ?, notes = ? WHERE id = ?')
+      .run(JSON.stringify(mergedTags), nextModule, nextFolderId, nextNotes, fileId);
+    updatedFile = db.prepare('SELECT * FROM files WHERE id = ?').get(fileId);
+  }
+
+  return { file: updatedFile, suggestion, mode };
+}
+
+export async function extractFileToKnowledgeNote(db, dataDir, fileId, syncNoteToDiskFn) {
+  const file = db.prepare('SELECT * FROM files WHERE id = ?').get(fileId);
+  if (!file) throw new Error('文件不存在');
+
+  const content = await getFileTextForAi(db, dataDir, file);
+  const settings = getSettingsMap(db);
+  const baseTitle = file.original_name.replace(/\.[^.]+$/, '');
+  const noteTitle = `《${baseTitle}》资料提炼笔记`;
+  const folder = '资料提炼';
+  let bodyMd = '';
+  let mode = 'local';
+
+  if (isAiConfigured(settings) && content) {
+    try {
+      bodyMd = await callChatCompletions({
+        baseUrl: settings.ai_base_url,
+        apiKey: settings.ai_api_key,
+        model: settings.ai_model,
+        messages: [
+          {
+            role: 'system',
+            content: '你是顶尖的知识管理与文献提炼专家。请把用户上传的资料提炼为结构清晰、可直接沉淀进个人知识库的中文 Markdown 笔记，包含：## 核心概述、## 知识框架与重点、## 关键结论 / 术语 / 公式、## 启发与后续行动。公式可用标准 LaTeX（$...$ 或 $$...$$）。不要输出寒暄。',
+          },
+          {
+            role: 'user',
+            content: `源文件名：${file.original_name}\n分组：${file.module || '未分组'}\n用户备注：${file.notes || '无'}\n\n资料正文（截取前 15000 字）：\n\n${content.slice(0, 15000)}`,
+          },
+        ],
+        temperature: 0.35,
+        maxTokens: 1800,
+      });
+      mode = 'ai';
+    } catch {
+      bodyMd = '';
+    }
+  }
+
+  if (!bodyMd) {
+    const lines = content
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    const headings = lines.filter((l) => /^#{1,4}\s|^[一二三四五六七八九十]+[、.]|^\d+[.、]/.test(l)).slice(0, 15);
+    const excerpts = lines.slice(0, 30).join('\n');
+    bodyMd = [
+      '## 核心概述',
+      file.ai_summary || file.notes || `整理自本地资料 **${file.original_name}**（共提取 ${content.length} 字符）。`,
+      '',
+      headings.length ? `## 文档目录与核心脉络\n${headings.map((h) => `- ${h.replace(/^#+\s*/, '')}`).join('\n')}\n` : '',
+      '## 关键原文摘录',
+      excerpts ? excerpts.slice(0, 2800) : '（该文件为非纯文本格式，建议配合 AI 摘要或手动补充重点笔记。）',
+      '',
+      '## 后续行动与思考',
+      '- [ ] 复核上述核心要点并补充个人理解',
+      '- [ ] 如需深度结构化重写，可在右上角配置 AI API Key 后再次一键提炼',
+    ].filter(Boolean).join('\n');
+  }
+
+  let tags = [];
+  try { tags = JSON.parse(file.tags_json || '[]'); } catch { tags = []; }
+  const fullMd = [
+    `> 源资料：**${file.original_name}** ｜ 分组：${file.module || '未分组'}${tags.length ? ` ｜ 标签：${tags.map((t) => `#${t}`).join(' ')}` : ''} ｜ 提炼方式：${mode === 'ai' ? 'AI 深度提炼' : '本地结构化提炼'}`,
+    '',
+    bodyMd.trim(),
+  ].join('\n');
+
+  const nowIso = new Date().toISOString();
+  const existingNote = db.prepare('SELECT * FROM notes WHERE folder = ? AND title = ?').get(folder, noteTitle);
+  let savedNote;
+  if (existingNote) {
+    const relPath = syncNoteToDiskFn(dataDir, folder, noteTitle, fullMd, existingNote.rel_path);
+    db.prepare('UPDATE notes SET content = ?, rel_path = ?, updated_at = ? WHERE id = ?')
+      .run(fullMd, relPath, nowIso, existingNote.id);
+    savedNote = db.prepare('SELECT * FROM notes WHERE id = ?').get(existingNote.id);
+  } else {
+    const relPath = syncNoteToDiskFn(dataDir, folder, noteTitle, fullMd);
+    const info = db.prepare('INSERT INTO notes (folder, title, content, rel_path, updated_at, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(folder, noteTitle, fullMd, relPath, nowIso, nowIso);
+    savedNote = db.prepare('SELECT * FROM notes WHERE id = ?').get(info.lastInsertRowid);
+  }
+
+  return { note: savedNote, mode };
 }

@@ -240,6 +240,15 @@ ipcMain.handle('shell:reveal-file', async (_event, relPath) => {
   return false;
 });
 
+ipcMain.handle('shell:open-rel-file', async (_event, relPath) => {
+  const full = path.resolve(activeDataDir, relPath || '');
+  if (full.startsWith(path.resolve(activeDataDir)) && fs.existsSync(full)) {
+    await shell.openPath(full);
+    return true;
+  }
+  return false;
+});
+
 ipcMain.handle('desktop:capture-rect', async (_event, rect) => {
   if (!mainWindow || !rect) return '';
   const safeRect = {

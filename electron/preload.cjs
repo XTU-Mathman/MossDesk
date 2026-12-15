@@ -16,6 +16,7 @@ contextBridge.exposeInMainWorld('mossDesktop', {
   pickCourseFolder: () => ipcRenderer.invoke('dialog:pick-course-folder'),
   openPath: (targetPath) => ipcRenderer.invoke('shell:open-path', targetPath),
   revealInFolder: (relPath) => ipcRenderer.invoke('shell:reveal-file', relPath),
+  openRelFile: (relPath) => ipcRenderer.invoke('shell:open-rel-file', relPath),
   captureRect: (rect) => ipcRenderer.invoke('desktop:capture-rect', rect),
   setTaskbarProgress: (pct) => ipcRenderer.invoke('focus:taskbar-progress', pct),
   notifyDesktop: (title, body) => ipcRenderer.invoke('focus:notify', { title, body }),
