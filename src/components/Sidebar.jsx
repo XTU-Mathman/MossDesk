@@ -38,6 +38,9 @@ export default function Sidebar({
   todayTasks = [],
   onToggleTask,
   onQuickCreateTask,
+  onCreateTask,
+  onOpenAiBreakdown,
+  modules = [],
   booksCount,
   coursesCount = 0,
   filesCount,
@@ -116,6 +119,36 @@ export default function Sidebar({
   const [dlTitle, setDlTitle] = useState('');
   const [dlDate, setDlDate] = useState('');
   const [sbQuickTask, setSbQuickTask] = useState('');
+  const [sbPriority, setSbPriority] = useState('P1');
+  const [sbModule, setSbModule] = useState('research');
+  const [sbDueDate, setSbDueDate] = useState(today);
+  const [sbDaily, setSbDaily] = useState(false);
+  const [sbSubmitting, setSbSubmitting] = useState(false);
+
+  const handleSidebarCreateTask = async (e) => {
+    e.preventDefault();
+    const cleaned = sbQuickTask.trim();
+    if (!cleaned || sbSubmitting) return;
+    setSbSubmitting(true);
+    try {
+      if (onCreateTask) {
+        await onCreateTask({
+          title: cleaned,
+          priority: sbPriority,
+          module: sbModule,
+          due_date: sbDueDate || today,
+          is_daily: sbDaily ? 1 : 0,
+          recurrence_type: sbDaily ? 'daily' : 'none',
+        });
+      } else if (onQuickCreateTask) {
+        await onQuickCreateTask(cleaned);
+      }
+      setSbQuickTask('');
+      setSbDaily(false);
+    } finally {
+      setSbSubmitting(false);
+    }
+  };
   const deadlines = React.useMemo(() => {
     try {
       const arr = JSON.parse(deadlinesJson || '[]');
@@ -434,103 +467,99 @@ export default function Sidebar({
             </div>
           </div>
 
-          {/* Today's Tasks Quick Glance */}
-          <div className="p-3 rounded-2xl border space-y-2 text-xs" style={{ backgroundColor: 'var(--desk-card-soft)', borderColor: 'var(--desk-border)' }}>
+          {/* Quick Add Task Card (Swapped with Overview's Today Tasks) */}
+          <form
+            onSubmit={handleSidebarCreateTask}
+            className="p-3 rounded-2xl border space-y-2 text-xs"
+            style={{ backgroundColor: 'var(--desk-card-soft)', borderColor: 'var(--desk-border)' }}
+          >
             <div className="flex items-center justify-between">
               <span className="font-semibold flex items-center gap-1.5">
-                <CheckSquare className="w-3.5 h-3.5" style={{ color: 'var(--desk-accent-strong)' }} />
-                <span>今日待办速览</span>
+                <Sparkles className="w-3.5 h-3.5" style={{ color: 'var(--desk-accent-strong)' }} />
+                <span>快速添加任务</span>
               </span>
+              {onOpenAiBreakdown && (
+                <button
+                  type="button"
+                  onClick={onOpenAiBreakdown}
+                  className="text-[10px] px-1.5 py-0.5 rounded-lg font-medium cursor-pointer hover:opacity-85"
+                  style={{ backgroundColor: 'var(--desk-accent-soft)', color: 'var(--desk-accent-strong)' }}
+                >
+                  ✨ AI拆解
+                </button>
+              )}
+            </div>
+
+            <input
+              type="text"
+              value={sbQuickTask}
+              onChange={(e) => setSbQuickTask(e.target.value)}
+              placeholder="输入任务内容，回车创建..."
+              className="w-full px-2.5 py-1.5 rounded-xl border text-[11px] outline-none"
+              style={{ backgroundColor: 'var(--desk-card)', borderColor: 'var(--desk-border)', color: 'var(--desk-text)' }}
+            />
+
+            <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+              <select
+                value={sbPriority}
+                onChange={(e) => setSbPriority(e.target.value)}
+                className="px-2 py-1 rounded-lg border outline-none cursor-pointer"
+                style={{ backgroundColor: 'var(--desk-card)', borderColor: 'var(--desk-border)', color: 'var(--desk-text)' }}
+              >
+                <option value="P0">P0 紧急</option>
+                <option value="P1">P1 重要</option>
+                <option value="P2">P2 常规</option>
+              </select>
+              <select
+                value={sbModule}
+                onChange={(e) => setSbModule(e.target.value)}
+                className="px-2 py-1 rounded-lg border outline-none cursor-pointer"
+                style={{ backgroundColor: 'var(--desk-card)', borderColor: 'var(--desk-border)', color: 'var(--desk-text)' }}
+              >
+                {(modules.length ? modules : [
+                  { id: 'research', label: '学习' },
+                  { id: 'reading', label: '语言' },
+                  { id: 'fitness', label: '工作' },
+                  { id: 'finance', label: '其他事项' },
+                  { id: 'temp', label: '临时任务' },
+                ]).map((m) => (
+                  <option key={m.id} value={m.id}>{m.label}</option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex items-center gap-1.5 text-[11px]">
+              <input
+                type="date"
+                value={sbDueDate || today}
+                onChange={(e) => setSbDueDate(e.target.value)}
+                className="flex-1 min-w-0 px-2 py-1 rounded-lg border outline-none"
+                style={{ backgroundColor: 'var(--desk-card)', borderColor: 'var(--desk-border)', color: 'var(--desk-text)' }}
+              />
               <button
                 type="button"
-                onClick={() => handleNav(() => onSelectTab('tasks'))}
-                className="text-[11px] cursor-pointer hover:underline"
-                style={{ color: 'var(--desk-accent-strong)' }}
+                onClick={() => setSbDaily((v) => !v)}
+                className="px-2 py-1 rounded-lg border text-[10px] font-medium cursor-pointer shrink-0 transition"
+                style={
+                  sbDaily
+                    ? { backgroundColor: 'var(--desk-accent-soft)', borderColor: 'var(--desk-accent)', color: 'var(--desk-accent-strong)' }
+                    : { backgroundColor: 'var(--desk-card)', borderColor: 'var(--desk-border)', color: 'var(--desk-muted)' }
+                }
+                title="设为每日循环任务"
               >
-                全部 ({tasksCount}) →
+                🔁 循环
               </button>
             </div>
-            {todayTasks.length === 0 ? (
-              <div className="py-2 text-center text-[11px]" style={{ color: 'var(--desk-muted)' }}>
-                今日暂无待办，保持好节奏 ✨
-              </div>
-            ) : (
-              <div className="space-y-1.5">
-                {todayTasks.slice(0, 5).map((task) => {
-                  const isDone = task.done === 1;
-                  const isRec = (task.recurrence_type && task.recurrence_type !== 'none') || task.is_daily === 1;
-                  return (
-                    <button
-                      key={task.id}
-                      type="button"
-                      onClick={() => onToggleTask?.(task)}
-                      className="w-full text-left flex items-start gap-2 px-2 py-1.5 rounded-xl transition cursor-pointer hover:opacity-90"
-                      style={{ backgroundColor: 'var(--desk-card)' }}
-                    >
-                      <span
-                        className="mt-0.5 w-3.5 h-3.5 rounded border flex items-center justify-center shrink-0 text-[9px]"
-                        style={{
-                          borderColor: isDone ? 'var(--desk-accent)' : 'var(--desk-border-strong)',
-                          backgroundColor: isDone ? 'var(--desk-accent)' : 'transparent',
-                          color: isDone ? 'var(--desk-accent-fg)' : 'transparent',
-                        }}
-                      >
-                        ✓
-                      </span>
-                      <div className="min-w-0 flex-1 space-y-0.5">
-                        <div className={`text-[11px] leading-snug line-clamp-2 ${isDone ? 'line-through opacity-55' : ''}`}>
-                          {task.title}
-                        </div>
-                        {(isRec || (task.task_set_id > 0 && task.task_set_name)) && (
-                          <div className="flex flex-wrap items-center gap-1 text-[9px]">
-                            {isRec && (
-                              <span className="px-1 py-0.5 rounded leading-none font-semibold" style={{ backgroundColor: 'var(--desk-accent-soft)', color: 'var(--desk-accent-strong)' }}>
-                                🔁 循环
-                              </span>
-                            )}
-                            {task.task_set_id > 0 && task.task_set_name && (
-                              <span className="px-1 py-0.5 rounded border leading-none truncate max-w-[110px]" style={{ borderColor: 'var(--desk-border)', color: 'var(--desk-muted)' }}>
-                                {task.task_set_icon || '📁'} {task.task_set_name}
-                              </span>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-            {onQuickCreateTask && (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const t = sbQuickTask.trim();
-                  if (!t) return;
-                  onQuickCreateTask(t);
-                  setSbQuickTask('');
-                }}
-                className="flex items-center gap-1 pt-1 border-t"
-                style={{ borderColor: 'var(--desk-border)' }}
-              >
-                <input
-                  value={sbQuickTask}
-                  onChange={(e) => setSbQuickTask(e.target.value)}
-                  placeholder="+ 快速加一条今日待办..."
-                  className="flex-1 min-w-0 px-2 py-1 rounded-lg border text-[11px] bg-transparent outline-none"
-                  style={{ borderColor: 'var(--desk-border)' }}
-                />
-                <button
-                  type="submit"
-                  className="p-1 rounded-lg cursor-pointer shrink-0"
-                  style={{ backgroundColor: 'var(--desk-accent)', color: 'var(--desk-accent-fg)' }}
-                  title="添加今日待办"
-                >
-                  <Plus className="w-3 h-3" />
-                </button>
-              </form>
-            )}
-          </div>
+
+            <button
+              type="submit"
+              disabled={!sbQuickTask.trim() || sbSubmitting}
+              className="w-full py-1.5 rounded-xl font-semibold text-[11px] cursor-pointer transition hover:opacity-90 disabled:opacity-45"
+              style={{ backgroundColor: 'var(--desk-accent)', color: 'var(--desk-accent-fg)' }}
+            >
+              {sbSubmitting ? '创建中...' : '+ 创建任务'}
+            </button>
+          </form>
         </div>
         {/* Custom Deadlines Countdown Card (fills remaining sidebar space) */}
         <div className="desk-card rounded-2xl p-3 space-y-2 flex-1 min-h-[140px] flex flex-col">

@@ -238,4 +238,10 @@ export const api = {
     request('/api/ai/summarize-file', { method: 'POST', body: JSON.stringify({ file_id }) }),
   chatAi: (message, history) =>
     request('/api/ai/chat', { method: 'POST', body: JSON.stringify({ message, history }) }),
+  translateText: (textOrPayload, direction = 'auto') => {
+    const payload = typeof textOrPayload === 'string'
+      ? { text: textOrPayload, direction }
+      : textOrPayload;
+    return request('/api/translate', { method: 'POST', body: JSON.stringify(payload) });
+  },
 };

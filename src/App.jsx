@@ -6,11 +6,13 @@ import Sidebar from './components/Sidebar.jsx';
 import HeroBanner from './components/HeroBanner.jsx';
 import DailyNewsBoard from './components/DailyNewsBoard.jsx';
 import FocusBoard from './components/FocusBoard.jsx';
-import QuickAddTask from './components/QuickAddTask.jsx';
+import TodayTasksCard from './components/TodayTasksCard.jsx';
 import WeeklyOverview from './components/WeeklyOverview.jsx';
 import ReadingCard from './components/ReadingCard.jsx';
 import GoalRings from './components/GoalRings.jsx';
 import HeatmapCard from './components/HeatmapCard.jsx';
+import QuickTranslateCard from './components/QuickTranslateCard.jsx';
+import WeeklyStudyChartCard from './components/WeeklyStudyChartCard.jsx';
 import AiReviewCard from './components/AiReviewCard.jsx';
 import FileVaultView from './components/FileVaultView.jsx';
 import BookshelfView from './components/BookshelfView.jsx';
@@ -708,6 +710,9 @@ export default function App() {
           todayTasks={todayTasks}
           onToggleTask={handleToggleTask}
           onQuickCreateTask={(title) => handleCreateTask({ title, module: 'temp', priority: 'P1', due_date: today })}
+          onCreateTask={handleCreateTask}
+          onOpenAiBreakdown={() => { setAiDrawerMode('breakdown'); setAiDrawerOpen(true); }}
+          modules={customModules}
           booksCount={(data.books || []).length}
           coursesCount={(data.courses || []).length}
           filesCount={data.files.length}
@@ -747,7 +752,8 @@ export default function App() {
           {activeTab !== 'tasks' && activeTab !== 'goals' && activeTab !== 'files' && (
             <HeroBanner
               theme={theme}
-              quote={data.settings?.quote || '坚冰还盖着北海的时候，我看见了怒放的梅花'}
+              today={today}
+              quote={data.settings?.quote || ''}
               onSaveQuote={handleSaveQuote}
               weeklyRate={weeklyRate}
               weeklyDone={weeklyDone}
@@ -932,16 +938,11 @@ export default function App() {
 
               <section className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 shrink-0">
                 <div className="lg:col-span-4 flex flex-col">
-                  <QuickAddTask
-                    defaultDate={focusDate || today}
-                    files={data.files}
-                    taskSets={data.taskSets || []}
-                    modules={customModules}
-                    preselectedFileId={preselectedFileId}
-                    onClearPreselectedFile={() => setPreselectedFileId(null)}
-                    onCreateTask={handleCreateTask}
-                    onOpenAiBreakdown={() => { setAiDrawerMode('breakdown'); setAiDrawerOpen(true); }}
-                    onGoFiles={() => setActiveTab('files')}
+                  <TodayTasksCard
+                    todayTasks={todayTasks}
+                    totalTasksCount={data.tasks.length}
+                    onToggleTask={handleToggleTask}
+                    onGoTasks={() => setActiveTab('tasks')}
                   />
                 </div>
                 <div className="lg:col-span-4 flex flex-col">
@@ -965,18 +966,31 @@ export default function App() {
                 onManageGoals={() => { setTasksGoalsSubView('okr'); setActiveTab('tasks'); }}
               />
 
-              <section className="grid grid-cols-1 xl:grid-cols-12 gap-2.5 flex-1 min-h-[168px]">
-                <div className="xl:col-span-5 min-h-0">
-                  <HeatmapCard
-                    heatmap={data.heatmap}
-                    today={today}
-                    onShiftMonth={(delta) => {
-                      const dt = new Date(data.heatmap.year, data.heatmap.month - 1 + delta, 1);
-                      refreshHeatmap(dt.getFullYear(), dt.getMonth() + 1);
-                    }}
+              <section className="grid grid-cols-1 xl:grid-cols-12 gap-2.5 flex-1 min-h-[210px]">
+                <div className="xl:col-span-4 min-h-0 flex flex-col gap-2">
+                  <div className="flex-[1.25] min-h-0">
+                    <HeatmapCard
+                      compact
+                      heatmap={data.heatmap}
+                      today={today}
+                      onShiftMonth={(delta) => {
+                        const dt = new Date(data.heatmap.year, data.heatmap.month - 1 + delta, 1);
+                        refreshHeatmap(dt.getFullYear(), dt.getMonth() + 1);
+                      }}
+                    />
+                  </div>
+                  <div className="flex-[0.75] min-h-0">
+                    <QuickTranslateCard />
+                  </div>
+                </div>
+                <div className="xl:col-span-4 min-h-0">
+                  <WeeklyStudyChartCard
+                    trend={data.weeklyStudyTrend || []}
+                    breakdown={data.weeklyStudyBreakdown || []}
+                    onGoFocus={() => setActiveTab('focus')}
                   />
                 </div>
-                <div className="xl:col-span-7 min-h-0">
+                <div className="xl:col-span-4 min-h-0">
                   <AiReviewCard
                     review={data.latestReview}
                     aiConfigured={data.aiConfigured}

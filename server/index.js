@@ -172,6 +172,84 @@ export function createMossServer() {
     const latestReview = db.prepare('SELECT * FROM ai_reviews ORDER BY id DESC LIMIT 1').get() || null;
     const settings = getSettingsMap(db);
 
+    // 7-day daily study time breakdown (Focus + Courses + English)
+    const weekdaysCn = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+    const baseDateObj = new Date(`${today}T12:00:00`);
+    const last7Dates = [];
+    for (let i = 6; i >= 0; i--) {
+      const dt = new Date(baseDateObj.getTime() - i * 86400000);
+      const dStr = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+      last7Dates.push({
+        date: dStr,
+        shortDate: dStr.slice(5),
+        weekday: weekdaysCn[dt.getDay()],
+        isToday: dStr === today,
+      });
+    }
+    const since7 = last7Dates[0].date;
+    const focusMap = new Map(
+      db.prepare(`
+        SELECT focus_date AS d, COALESCE(SUM(duration_min), 0) AS mins
+        FROM focus_sessions
+        WHERE focus_date >= ? AND status = 'done'
+        GROUP BY focus_date
+      `).all(since7).map((r) => [r.d, Number(r.mins || 0)]),
+    );
+    const courseMap = new Map(
+      db.prepare(`
+        SELECT study_date AS d, COALESCE(SUM(minutes), 0) AS mins
+        FROM course_study_logs
+        WHERE study_date >= ?
+        GROUP BY study_date
+      `).all(since7).map((r) => [r.d, Number(r.mins || 0)]),
+    );
+    const englishMap = new Map(
+      db.prepare(`
+        SELECT study_date AS d, COALESCE(SUM(minutes), 0) AS mins
+        FROM english_study_logs
+        WHERE study_date >= ?
+        GROUP BY study_date
+      `).all(since7).map((r) => [r.d, Number(r.mins || 0)]),
+    );
+    const weeklyStudyTrend = last7Dates.map((d) => {
+      const focusMinutes = focusMap.get(d.date) || 0;
+      const courseMinutes = courseMap.get(d.date) || 0;
+      const englishMinutes = englishMap.get(d.date) || 0;
+      return {
+        ...d,
+        focusMinutes,
+        courseMinutes,
+        englishMinutes,
+        totalMinutes: focusMinutes + courseMinutes + englishMinutes,
+      };
+    });
+
+    // 7-day study/focus breakdown by category/tag for Pie Chart
+    const breakdownMap = new Map();
+    const focusTagRows = db.prepare(`
+      SELECT COALESCE(NULLIF(TRIM(tag), ''), '专注') AS label, COALESCE(SUM(duration_min), 0) AS mins
+      FROM focus_sessions
+      WHERE focus_date >= ? AND status = 'done'
+      GROUP BY label
+    `).all(since7);
+    for (const r of focusTagRows) {
+      const m = Number(r.mins || 0);
+      if (m > 0) breakdownMap.set(r.label, (breakdownMap.get(r.label) || 0) + m);
+    }
+    const courseTotal7 = Array.from(courseMap.values()).reduce((a, b) => a + b, 0);
+    if (courseTotal7 > 0) breakdownMap.set('在线课程', (breakdownMap.get('在线课程') || 0) + courseTotal7);
+    const englishTotal7 = Array.from(englishMap.values()).reduce((a, b) => a + b, 0);
+    if (englishTotal7 > 0) breakdownMap.set('英语学习', (breakdownMap.get('英语学习') || 0) + englishTotal7);
+
+    const totalBreakdownMin = Array.from(breakdownMap.values()).reduce((a, b) => a + b, 0);
+    const weeklyStudyBreakdown = Array.from(breakdownMap.entries())
+      .map(([label, minutes]) => ({
+        label,
+        minutes,
+        pct: totalBreakdownMin > 0 ? Math.round((minutes / totalBreakdownMin) * 100) : 0,
+      }))
+      .sort((a, b) => b.minutes - a.minutes);
+
     return {
       today,
       tasks,
@@ -191,6 +269,8 @@ export function createMossServer() {
       aiConfigured: isAiConfigured(settings),
       recordedDays: getRecordedDays(db),
       heatmap: { year, month, days: getMonthHeatmap(db, year, month) },
+      weeklyStudyTrend,
+      weeklyStudyBreakdown,
       storageStats: getStorageStats(dataDir),
       dailyNews: getDailyNewsPayload(db, today),
     };
@@ -3423,6 +3503,197 @@ export function createMossServer() {
         const body = await readJsonBody(req);
         const result = await chatWithAi(db, dataDir, body.message, body.history);
         return sendJson(res, 200, result);
+      }
+
+      // Multi-language Translator (zh-CN / en / de / zh-TW) + AI Polish
+      if (method === 'POST' && pathname === '/api/translate') {
+        const body = await readJsonBody(req);
+        const text = String(body.text || '').trim().slice(0, 6000);
+        if (!text) return sendJson(res, 400, { error: '请输入需要翻译或润色的文本' });
+
+        const LANG_NAMES = {
+          'zh-CN': '简体中文',
+          'zh-TW': '繁体中文（台湾/香港标准繁體）',
+          en: '英文',
+          de: '德语',
+        };
+
+        let sourceLang = String(body.sourceLang || '').trim();
+        let targetLang = String(body.targetLang || '').trim();
+
+        // Backward compatibility with QuickTranslateCard ({ text, direction })
+        if (!targetLang) {
+          let dir = String(body.direction || 'auto');
+          if (dir !== 'en2zh' && dir !== 'zh2en') {
+            const zhCount = (text.match(/[\u4e00-\u9fa5]/g) || []).length;
+            const enCount = (text.match(/[a-zA-Z]/g) || []).length;
+            dir = zhCount >= enCount && zhCount > 0 ? 'zh2en' : 'en2zh';
+          }
+          sourceLang = dir === 'zh2en' ? 'zh-CN' : 'en';
+          targetLang = dir === 'zh2en' ? 'en' : 'zh-CN';
+        }
+
+        if (!sourceLang || sourceLang === 'auto') {
+          const zhCount = (text.match(/[\u4e00-\u9fa5]/g) || []).length;
+          const deHints = (text.match(/[äöüßÄÖÜ]|\b(und|der|die|das|nicht|ist|mit|für|auf|eine|ein)\b/gi) || []).length;
+          if (zhCount > 0 && zhCount >= (text.match(/[a-zA-Z]/g) || []).length) {
+            sourceLang = 'zh-CN';
+          } else if (deHints >= 2) {
+            sourceLang = 'de';
+          } else {
+            sourceLang = 'en';
+          }
+        }
+        if (!LANG_NAMES[targetLang]) targetLang = sourceLang === 'en' ? 'zh-CN' : 'en';
+
+        const polish = Boolean(body.polish);
+        const polishStyle = String(body.polishStyle || 'academic');
+        const stylePromptMap = {
+          academic: '学术论文 / 雅思 8.0+ 高分风格（用词精准、句式地道高级、逻辑严密）',
+          business: '商务正式专业风格（礼貌得体、简洁清晰、符合职场规范）',
+          natural: '母语者地道自然风格（流畅生动、去翻译腔）',
+          concise: '精炼简洁风格（去除冗余、直击重点）',
+        };
+
+        const settings = getSettingsMap(db);
+        const detectedDir = `${sourceLang}->${targetLang}`;
+
+        // AI Polish mode requires AI configuration
+        if (polish) {
+          if (!isAiConfigured(settings)) {
+            return sendJson(res, 400, {
+              error: 'AI 润色需要配置大模型接口，请点击右上角「设置」填写 API Key（支持 DeepSeek / 通义千问 / Gemini / Ollama）。',
+              needsConfig: true,
+            });
+          }
+          const { callChatCompletions } = await import('./ai.js');
+          const styleDesc = stylePromptMap[polishStyle] || stylePromptMap.academic;
+          const targetName = LANG_NAMES[targetLang] || '英文';
+          const raw = await callChatCompletions({
+            baseUrl: settings.ai_base_url,
+            apiKey: settings.ai_api_key,
+            model: settings.ai_model,
+            messages: [
+              {
+                role: 'system',
+                content: `你是资深多语种翻译与母语级润色专家。请将用户输入翻译并深度润色为「${targetName}」，风格要求：${styleDesc}。请严格按以下 JSON 格式输出：{"polished":"润色后的最终译文","notes":["修改亮点1（简短中文）","修改亮点2（简短中文）"]}`,
+              },
+              { role: 'user', content: text },
+            ],
+            temperature: 0.35,
+            maxTokens: 1400,
+          });
+          let polished = raw;
+          let notes = [];
+          try {
+            const cleaned = raw.replace(/^```(?:json)?\s*/i, '').replace(/```$/i, '').trim();
+            const parsed = JSON.parse(cleaned);
+            if (parsed.polished) polished = String(parsed.polished).trim();
+            if (Array.isArray(parsed.notes)) notes = parsed.notes.map(String).filter(Boolean).slice(0, 5);
+          } catch { /* use raw */ }
+          return sendJson(res, 200, { translated: polished, notes, detectedDir, sourceLang, targetLang, engine: 'ai-polish' });
+        }
+
+        // 1. Standard translation via AI if configured
+        if (isAiConfigured(settings)) {
+          try {
+            const { callChatCompletions } = await import('./ai.js');
+            const targetName = LANG_NAMES[targetLang];
+            const translated = await callChatCompletions({
+              baseUrl: settings.ai_base_url,
+              apiKey: settings.ai_api_key,
+              model: settings.ai_model,
+              messages: [
+                { role: 'system', content: `你是专业多语种翻译助手（支持简体中文、繁体中文、英文、德语）。请将用户输入准确自然地翻译为${targetName}，只输出译文本身，不要任何解释或多余符号。` },
+                { role: 'user', content: text },
+              ],
+              temperature: 0.2,
+              maxTokens: 1200,
+            });
+            return sendJson(res, 200, { translated, detectedDir, sourceLang, targetLang, engine: 'ai' });
+          } catch {
+            // fallback to online/local below
+          }
+        }
+
+        // 2. Local SQLite dictionary instant lookup for single English word -> zh-CN
+        if (sourceLang === 'en' && targetLang === 'zh-CN' && /^[a-zA-Z][a-zA-Z'-]{0,35}$/.test(text)) {
+          const row = db.prepare('SELECT word, phonetic, pos, meaning FROM english_vocab WHERE lower(word) = lower(?) LIMIT 1').get(text);
+          if (row && row.meaning) {
+            const formatted = `${row.phonetic ? `${row.phonetic} ` : ''}${row.pos ? `${row.pos} ` : ''}${row.meaning}`.trim();
+            return sendJson(res, 200, { translated: formatted, detectedDir, sourceLang, targetLang, engine: 'dict' });
+          }
+        }
+
+        // 3. Mainland-China friendly online translation: Youdao -> MyMemory -> Google gtx
+        const youdaoPairMap = {
+          'zh-CN->en': 'ZH_CN2EN',
+          'zh-TW->en': 'ZH_CN2EN',
+          'en->zh-CN': 'EN2ZH_CN',
+          'zh-CN->de': 'ZH_CN2DE',
+          'zh-TW->de': 'ZH_CN2DE',
+          'de->zh-CN': 'DE2ZH_CN',
+        };
+        const ydType = youdaoPairMap[`${sourceLang}->${targetLang}`];
+        if (ydType) {
+          try {
+            const ydUrl = `https://fanyi.youdao.com/translate?&doctype=json&type=${ydType}&i=${encodeURIComponent(text)}`;
+            const ydRes = await fetch(ydUrl, {
+              headers: { 'User-Agent': 'Mozilla/5.0' },
+              signal: AbortSignal.timeout(5000),
+            });
+            if (ydRes.ok) {
+              const ydData = await ydRes.json();
+              const translated = Array.isArray(ydData?.translateResult)
+                ? ydData.translateResult.map((row) => (Array.isArray(row) ? row.map((s) => s?.tgt || '').join('') : '')).join('\n').trim()
+                : '';
+              if (translated) return sendJson(res, 200, { translated, detectedDir, sourceLang, targetLang, engine: 'online' });
+            }
+          } catch {
+            // try next engine
+          }
+        }
+
+        // MyMemory supports all pairs (zh-CN, zh-TW, en, de) including en<->de and zh-CN<->zh-TW
+        try {
+          const mUrl = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(text.slice(0, 500))}&langpair=${encodeURIComponent(sourceLang)}|${encodeURIComponent(targetLang)}`;
+          const mRes = await fetch(mUrl, {
+            headers: { 'User-Agent': 'Mozilla/5.0' },
+            signal: AbortSignal.timeout(6000),
+          });
+          if (mRes.ok) {
+            const mData = await mRes.json();
+            const translated = String(mData?.responseData?.translatedText || '').trim();
+            if (translated && !/^INVALID LANGUAGE PAIR/i.test(translated)) {
+              return sendJson(res, 200, { translated, detectedDir, sourceLang, targetLang, engine: 'online' });
+            }
+          }
+        } catch {
+          // try Google gtx fallback
+        }
+
+        try {
+          const gUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(sourceLang)}&tl=${encodeURIComponent(targetLang)}&dt=t&q=${encodeURIComponent(text)}`;
+          const gRes = await fetch(gUrl, { signal: AbortSignal.timeout(4000) });
+          if (gRes.ok) {
+            const gData = await gRes.json();
+            const translated = Array.isArray(gData?.[0]) ? gData[0].map((seg) => seg?.[0] || '').join('').trim() : '';
+            if (translated) return sendJson(res, 200, { translated, detectedDir, sourceLang, targetLang, engine: 'online' });
+          }
+        } catch {
+          // fallback to local reverse dict below
+        }
+
+        // 4. Offline Chinese -> English reverse dictionary match
+        if (sourceLang === 'zh-CN' && targetLang === 'en' && text.length <= 12) {
+          const rows = db.prepare('SELECT word, meaning FROM english_vocab WHERE meaning LIKE ? LIMIT 4').all(`%${text}%`);
+          if (rows.length > 0) {
+            const formatted = rows.map((r) => `${r.word} (${r.meaning.slice(0, 24)})`).join('；');
+            return sendJson(res, 200, { translated: formatted, detectedDir, sourceLang, targetLang, engine: 'dict' });
+          }
+        }
+
+        return sendJson(res, 503, { error: '当前在线翻译服务暂不可用，请检查网络或在右上角「设置」配置 AI 接口' });
       }
 
       // --- Static Frontend ---

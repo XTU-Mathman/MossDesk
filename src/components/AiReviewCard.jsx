@@ -64,28 +64,37 @@ export default function AiReviewCard({
         </div>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 flex-1 min-h-0">
+      <div className="grid grid-rows-3 gap-2 flex-1 min-h-0">
         <div
-          className="rounded-xl p-2.5 border space-y-1 overflow-y-auto desk-scrollbar"
+          className="rounded-xl px-3 py-2 border flex flex-col justify-center gap-1 min-h-0 overflow-y-auto desk-scrollbar"
           style={{ backgroundColor: 'var(--desk-green-bg)', borderColor: 'var(--desk-green-border)' }}
         >
-          <div className="text-xs font-semibold" style={{ color: 'var(--desk-green-text)' }}>本周亮点</div>
+          <div className="text-xs font-semibold flex items-center gap-1.5 shrink-0" style={{ color: 'var(--desk-green-text)' }}>
+            <span className="w-1.5 h-1.5 rounded-full bg-current" />
+            <span>本周亮点</span>
+          </div>
           <p className="text-xs leading-relaxed whitespace-pre-line" style={{ color: 'var(--desk-text)' }}>{highlight}</p>
         </div>
 
         <div
-          className="rounded-xl p-2.5 border space-y-1 overflow-y-auto desk-scrollbar"
+          className="rounded-xl px-3 py-2 border flex flex-col justify-center gap-1 min-h-0 overflow-y-auto desk-scrollbar"
           style={{ backgroundColor: 'var(--desk-amber-bg)', borderColor: 'var(--desk-amber-border)' }}
         >
-          <div className="text-xs font-semibold" style={{ color: 'var(--desk-amber-text)' }}>当前问题</div>
+          <div className="text-xs font-semibold flex items-center gap-1.5 shrink-0" style={{ color: 'var(--desk-amber-text)' }}>
+            <span className="w-1.5 h-1.5 rounded-full bg-current" />
+            <span>当前问题</span>
+          </div>
           <p className="text-xs leading-relaxed whitespace-pre-line" style={{ color: 'var(--desk-text)' }}>{issue}</p>
         </div>
 
         <div
-          className="rounded-xl p-2.5 border space-y-1 overflow-y-auto desk-scrollbar"
+          className="rounded-xl px-3 py-2 border flex flex-col justify-center gap-1 min-h-0 overflow-y-auto desk-scrollbar"
           style={{ backgroundColor: 'var(--desk-neutral-bg)', borderColor: 'var(--desk-border)' }}
         >
-          <div className="text-xs font-semibold" style={{ color: 'var(--desk-text)' }}>下周建议</div>
+          <div className="text-xs font-semibold flex items-center gap-1.5 shrink-0" style={{ color: 'var(--desk-accent-strong)' }}>
+            <span className="w-1.5 h-1.5 rounded-full bg-current" />
+            <span>下周建议</span>
+          </div>
           <p className="text-xs leading-relaxed whitespace-pre-line" style={{ color: 'var(--desk-text)' }}>{advice}</p>
         </div>
       </div>

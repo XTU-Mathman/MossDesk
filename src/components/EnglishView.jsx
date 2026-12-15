@@ -7,6 +7,7 @@ import {
   Download,
   Headphones,
   Keyboard,
+  Languages,
   Layers,
   BarChart3,
   Mic,
@@ -33,6 +34,7 @@ import {
 import EnglishPastPaperTrainer from './EnglishPastPaperTrainer.jsx';
 import { EnglishSpeakingHub } from './EnglishSpeakingHub.jsx';
 import { EnglishInsights } from './EnglishInsights.jsx';
+import FullTranslatorPanel from './FullTranslatorPanel.jsx';
 
 export default function EnglishView({
   onRefreshAll,
@@ -306,6 +308,7 @@ export default function EnglishView({
               { id: 'writing', label: 'AI 作文精批 & 范文', icon: PenTool },
               { id: 'speaking', label: '雅思口语模考', icon: Mic },
               { id: 'insights', label: '备考总览 & 冲刺计划', icon: BarChart3 },
+              { id: 'translator', label: '完整翻译器 · AI润色', icon: Languages },
             ].map((t) => {
               const Icon = t.icon;
               const active = subTab === t.id;
@@ -943,6 +946,10 @@ export default function EnglishView({
 
       {subTab === 'insights' && (
         <EnglishInsights examDate={examDate} targetExam={targetExam} onNotify={onNotify} onRefreshAll={onRefreshAll} />
+      )}
+
+      {subTab === 'translator' && (
+        <FullTranslatorPanel onOpenAiSettings={onOpenAiSettings} onNotify={onNotify} />
       )}
 
       {/* Sub-module 5: IELTS Speaking Mock */}
