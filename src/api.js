@@ -25,6 +25,16 @@ export const api = {
   createTasksBatch: (tasks) => request('/api/tasks/batch', { method: 'POST', body: JSON.stringify({ tasks }) }),
   updateTask: (id, patch) => request(`/api/tasks/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
   deleteTask: (id) => request(`/api/tasks/${id}`, { method: 'DELETE' }),
+  reorderTasks: (orderedIds) => request('/api/tasks/reorder', { method: 'POST', body: JSON.stringify({ orderedIds }) }),
+  batchTaskAction: (payload) => request('/api/tasks/batch-action', { method: 'POST', body: JSON.stringify(payload) }),
+  createTaskSet: (payload) => request('/api/task-sets', { method: 'POST', body: JSON.stringify(payload) }),
+  updateTaskSet: (id, patch) => request(`/api/task-sets/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+  deleteTaskSet: (id) => request(`/api/task-sets/${id}`, { method: 'DELETE' }),
+  saveTaskSetTemplate: (id) => request(`/api/task-sets/${id}/save-template`, { method: 'POST', body: '{}' }),
+  applyTaskSetTemplate: (id, payload = {}) => request(`/api/task-set-templates/${id}/apply`, { method: 'POST', body: JSON.stringify(payload) }),
+  deleteTaskSetTemplate: (id) => request(`/api/task-set-templates/${id}`, { method: 'DELETE' }),
+  createGoalSnapshot: (payload = {}) => request('/api/goal-snapshots', { method: 'POST', body: JSON.stringify(payload) }),
+  deleteGoalSnapshot: (id) => request(`/api/goal-snapshots/${id}`, { method: 'DELETE' }),
 
   updateGoal: (id, patch) => request(`/api/goals/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
   updateReading: (id, patch) => request(`/api/reading/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
@@ -134,7 +144,7 @@ export const api = {
   deleteFocusSession: (id) => request(`/api/focus/sessions/${id}`, { method: 'DELETE' }),
   runFocusAiCoach: () => request('/api/focus/ai-coach', { method: 'POST', body: '{}' }),
 
-  uploadFile(file, { moduleName = '科研', category = 'auto', onProgress } = {}) {
+  uploadFile(file, { moduleName = '学习', category = 'auto', onProgress } = {}) {
     if (typeof onProgress === 'function' && typeof XMLHttpRequest !== 'undefined') {
       return new Promise((resolve, reject) => {
         const xhr = new XMLHttpRequest();

@@ -1176,11 +1176,11 @@ export default function CoursesView({
                   className="w-full px-3 py-1.5 rounded-xl border outline-none"
                   style={{ backgroundColor: 'var(--desk-card-soft)', borderColor: 'var(--desk-border)', color: 'var(--desk-text)' }}
                 >
-                  <option value="research">科研 / 专业提升</option>
-                  <option value="reading">阅读 / 深度学习</option>
+                  <option value="research">学习</option>
+                  <option value="reading">语言</option>
+                  <option value="fitness">工作</option>
+                  <option value="finance">其他事项</option>
                   <option value="temp">临时任务</option>
-                  <option value="fitness">健康 / 运动</option>
-                  <option value="finance">理财 / 商业</option>
                 </select>
               </div>
             </div>

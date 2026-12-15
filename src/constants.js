@@ -1,9 +1,9 @@
 export const MODULES = [
   { id: 'temp', name: '临时任务', icon: '⚡' },
-  { id: 'research', name: '科研', icon: '🔬' },
-  { id: 'reading', name: '阅读', icon: '📖' },
-  { id: 'fitness', name: '健身', icon: '🏃' },
-  { id: 'finance', name: '理财', icon: '💰' },
+  { id: 'research', name: '学习', icon: '📚' },
+  { id: 'reading', name: '语言', icon: '🌐' },
+  { id: 'fitness', name: '工作', icon: '💼' },
+  { id: 'finance', name: '其他事项', icon: '📦' },
 ];
 
 export const MODULE_MAP = Object.fromEntries(MODULES.map((m) => [m.id, m]));

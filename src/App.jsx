@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from './api.js';
-import { MODULE_MAP, getWeekBounds, shiftDateStr } from './constants.js';
+import { MODULES, MODULE_MAP, getWeekBounds, shiftDateStr } from './constants.js';
 import TitleBar from './components/TitleBar.jsx';
 import Sidebar from './components/Sidebar.jsx';
 import HeroBanner from './components/HeroBanner.jsx';
@@ -19,7 +19,7 @@ import EnglishView from './components/EnglishView.jsx';
 import FocusStudioView from './components/FocusStudioView.jsx';
 import BookReaderModal from './components/BookReaderModal.jsx';
 import KnowledgeView from './components/KnowledgeView.jsx';
-import GoalsView from './components/GoalsView.jsx';
+import TasksGoalsView from './components/TasksGoalsView.jsx';
 import AiDrawer from './components/AiDrawer.jsx';
 import SettingsModal from './components/SettingsModal.jsx';
 import SearchModal from './components/SearchModal.jsx';
@@ -28,6 +28,7 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState(null);
   const [activeTab, setActiveTab] = useState('overview');
+  const [tasksGoalsSubView, setTasksGoalsSubView] = useState('unified');
   const [focusDate, setFocusDate] = useState('');
   const [selectedFolder, setSelectedFolder] = useState('全部');
   const [bookStatusFilter, setBookStatusFilter] = useState('all');
@@ -49,12 +50,13 @@ export default function App() {
   const [summarizingId, setSummarizingId] = useState(null);
   const [newsLoading, setNewsLoading] = useState(false);
   const [newsRefreshing, setNewsRefreshing] = useState(false);
-  const [toast, setToast] = useState('');
+  const [toast, setToast] = useState(null); // { text, onUndo? }
 
-  const showToast = useCallback((msg) => {
-    setToast(msg);
+  const showToast = useCallback((msg, optsOrFlag) => {
+    const onUndo = optsOrFlag && typeof optsOrFlag === 'object' ? optsOrFlag.onUndo : null;
+    setToast({ text: msg, onUndo });
     clearTimeout(window.__mossToastTimer);
-    window.__mossToastTimer = setTimeout(() => setToast(''), 2800);
+    window.__mossToastTimer = setTimeout(() => setToast(null), onUndo ? 5000 : 2800);
   }, []);
 
   const refreshAll = useCallback(async (year, month) => {
@@ -136,18 +138,212 @@ export default function App() {
 
   const handleToggleTask = async (task) => {
     try {
-      await api.updateTask(task.id, { done: task.done ? 0 : 1 });
+      const nextDone = task.done ? 0 : 1;
+      await api.updateTask(task.id, { done: nextDone });
+      await refreshAll(data?.heatmap?.year, data?.heatmap?.month);
+      showToast(nextDone ? `✅ 已完成「${task.title}」` : `已恢复「${task.title}」为待完成`, {
+        onUndo: async () => {
+          await api.updateTask(task.id, { done: task.done ? 1 : 0 });
+          await refreshAll(data?.heatmap?.year, data?.heatmap?.month);
+        },
+      });
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  const handleUpdateTask = async (id, patch) => {
+    try {
+      await api.updateTask(id, patch);
+      await refreshAll(data?.heatmap?.year, data?.heatmap?.month);
+      showToast('任务设置已更新');
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  const handleCreateTaskSet = async (payload) => {
+    try {
+      await api.createTaskSet(payload);
+      await refreshAll(data?.heatmap?.year, data?.heatmap?.month);
+      showToast(`已创建任务集「${payload.name}」`);
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  const handleDeleteTaskSet = async (id) => {
+    try {
+      await api.deleteTaskSet(id);
+      await refreshAll(data?.heatmap?.year, data?.heatmap?.month);
+      showToast('已删除任务集');
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  const handleReorderTasks = async (orderedIds) => {
+    try {
+      await api.reorderTasks(orderedIds);
       await refreshAll(data?.heatmap?.year, data?.heatmap?.month);
     } catch (err) {
       showToast(err.message);
     }
   };
 
+  const handleBatchTaskAction = async (payload) => {
+    try {
+      const res = await api.batchTaskAction(payload);
+      await refreshAll(data?.heatmap?.year, data?.heatmap?.month);
+      showToast(`已批量处理 ${res.count || payload.ids?.length || 0} 条任务`);
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  const handleUpdateTaskSet = async (id, patch) => {
+    try {
+      await api.updateTaskSet(id, patch);
+      await refreshAll(data?.heatmap?.year, data?.heatmap?.month);
+      showToast('任务集已更新');
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  const handleSaveTaskSetTemplate = async (id) => {
+    try {
+      await api.saveTaskSetTemplate(id);
+      await refreshAll(data?.heatmap?.year, data?.heatmap?.month);
+      showToast('📋 已存为可复用任务集模板');
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  const handleApplyTaskSetTemplate = async (id, name) => {
+    try {
+      const res = await api.applyTaskSetTemplate(id, { name });
+      await refreshAll(data?.heatmap?.year, data?.heatmap?.month);
+      showToast(`✨ 已套用模板，生成 ${res.count || 0} 条任务`);
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  const handleDeleteTaskSetTemplate = async (id) => {
+    try {
+      await api.deleteTaskSetTemplate(id);
+      await refreshAll(data?.heatmap?.year, data?.heatmap?.month);
+      showToast('已删除模板');
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  const handleCreateGoalSnapshot = async () => {
+    try {
+      await api.createGoalSnapshot({ week_start: weekBounds.start, week_end: weekBounds.end });
+      await refreshAll(data?.heatmap?.year, data?.heatmap?.month);
+      showToast('📜 已保存本周目标快照');
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  const handleDeleteGoalSnapshot = async (id) => {
+    try {
+      await api.deleteGoalSnapshot(id);
+      await refreshAll(data?.heatmap?.year, data?.heatmap?.month);
+      showToast('已删除历史快照');
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  // #23 Pin task to left Sidebar Deadlines Countdown
+  const handlePinTaskToDeadline = async (task) => {
+    try {
+      let arr = [];
+      try { arr = JSON.parse(data?.settings?.deadlines_json || '[]'); } catch { arr = []; }
+      if (!Array.isArray(arr)) arr = [];
+      const targetDate = task.due_date || data?.today;
+      if (arr.some((d) => d.title === task.title && d.date === targetDate)) {
+        showToast('该任务已在左侧截止日期倒计时中');
+        return;
+      }
+      arr.push({ id: `task_${task.id}_${Date.now()}`, title: task.title, date: targetDate });
+      await api.updateSettings({ deadlines_json: JSON.stringify(arr) });
+      await refreshAll(data?.heatmap?.year, data?.heatmap?.month);
+      showToast(`📌 已将「${task.title}」置顶到左侧截止日期倒计时`);
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  // #17 Save Custom Core Module Names & Icons
+  const handleSaveCustomModules = async (nextFour) => {
+    try {
+      await api.updateSettings({ custom_modules_json: JSON.stringify(nextFour) });
+      await refreshAll(data?.heatmap?.year, data?.heatmap?.month);
+      showToast('✨ 4 大核心板块名称与图标已更新');
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  // #6 Desktop Scheduled Task Reminder Watcher (every 30s)
+  useEffect(() => {
+    if (!data?.tasks?.length) return undefined;
+    const firedKey = 'mossdesk_fired_reminders';
+    const checkReminders = () => {
+      const now = new Date();
+      const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+      const todayStr = data.today;
+      let fired = {};
+      try { fired = JSON.parse(sessionStorage.getItem(firedKey) || '{}'); } catch { fired = {}; }
+      for (const t of data.tasks) {
+        if (t.done || !t.remind_time || t.remind_time !== hhmm) continue;
+        if (t.skipped_date === todayStr) continue;
+        const isRec = (t.recurrence_type && t.recurrence_type !== 'none') || t.is_daily === 1;
+        if (!isRec && t.due_date !== todayStr) continue;
+        const k = `${todayStr}_${t.id}_${hhmm}`;
+        if (fired[k]) continue;
+        fired[k] = 1;
+        sessionStorage.setItem(firedKey, JSON.stringify(fired));
+        window.mossDesktop?.notifyDesktop?.('⏰ MossDesk 任务提醒', `${t.title}（${hhmm}）`);
+        showToast(`⏰ 提醒：${t.title}（${hhmm}）`);
+      }
+    };
+    checkReminders();
+    const iv = setInterval(checkReminders, 30000);
+    return () => clearInterval(iv);
+  }, [data?.tasks, data?.today]);
+
   const handleDeleteTask = async (id) => {
+    const backup = data?.tasks?.find((t) => t.id === id);
     try {
       await api.deleteTask(id);
       await refreshAll(data?.heatmap?.year, data?.heatmap?.month);
-      showToast('已删除任务');
+      showToast('已删除任务', backup ? {
+        onUndo: async () => {
+          await api.createTask({
+            title: backup.title,
+            module: backup.module,
+            priority: backup.priority,
+            due_date: backup.due_date,
+            file_id: backup.file_id,
+            notes: backup.notes,
+            is_daily: backup.is_daily,
+            recurrence_type: backup.recurrence_type,
+            recurrence_days: backup.recurrence_days,
+            remind_time: backup.remind_time,
+            task_set_id: backup.task_set_id,
+            subtasks_json: backup.subtasks_json,
+          });
+          await refreshAll(data?.heatmap?.year, data?.heatmap?.month);
+        },
+      } : undefined);
     } catch (err) {
       showToast(err.message);
     }
@@ -436,6 +632,17 @@ export default function App() {
     return Array.from(set);
   }, [data?.notes]);
 
+  const customModules = useMemo(() => {
+    try {
+      const parsed = JSON.parse(data?.settings?.custom_modules_json || '[]');
+      if (Array.isArray(parsed) && parsed.length) {
+        const overrideMap = new Map(parsed.map((m) => [m.id, m]));
+        return MODULES.map((m) => (overrideMap.has(m.id) ? { ...m, name: overrideMap.get(m.id).name || m.name, icon: overrideMap.get(m.id).icon || m.icon } : m));
+      }
+    } catch { /* ignore */ }
+    return MODULES;
+  }, [data?.settings?.custom_modules_json]);
+
   if (loading || !data) {
     return (
       <div className="desk-app h-screen flex items-center justify-center text-sm" data-theme="matcha">
@@ -449,16 +656,16 @@ export default function App() {
 
   const breadcrumbMap = {
     overview: '00 Home / 工作台',
-    tasks: '01 Tasks / 任务清单',
+    tasks: '01 Tasks & OKR / 任务与目标',
     focus: '02 Focus / 番茄专注自习室',
     bookshelf: '我的书库 / 私人书架',
     files: '04 文件资料库 / 上传与预览',
     knowledge: '03 我的知识库 / Markdown 笔记',
     goals: '00 Home / 目标管理 (OKR)',
-    research: '02 Modules / 科研',
-    reading: '02 Modules / 阅读',
-    fitness: '02 Modules / 健身',
-    finance: '02 Modules / 理财',
+    research: '02 Modules / 学习',
+    reading: '02 Modules / 语言',
+    fitness: '02 Modules / 工作',
+    finance: '02 Modules / 其他事项',
   };
 
   const openFilePreviewById = (fileId) => {
@@ -489,7 +696,10 @@ export default function App() {
       <div className="flex flex-1 min-h-0 overflow-hidden">
         <Sidebar
           activeTab={activeTab}
-          onSelectTab={setActiveTab}
+          onSelectTab={(tab) => {
+            if (tab === 'tasks') setTasksGoalsSubView('unified');
+            setActiveTab(tab);
+          }}
           onOpenAiDrawer={() => { setAiDrawerMode('chat'); setAiDrawerOpen(true); }}
           onOpenSearch={() => setSearchOpen(true)}
           onOpenSettings={(tabName) => { setSettingsTab(tabName); setSettingsOpen(true); }}
@@ -498,6 +708,7 @@ export default function App() {
           tasksCount={data.tasks.length}
           todayTasks={todayTasks}
           onToggleTask={handleToggleTask}
+          onQuickCreateTask={(title) => handleCreateTask({ title, module: 'temp', priority: 'P1', due_date: today })}
           booksCount={(data.books || []).length}
           coursesCount={(data.courses || []).length}
           filesCount={data.files.length}
@@ -529,51 +740,67 @@ export default function App() {
         <main
           id="mossMainCanvas"
           className={`flex-1 min-w-0 min-h-0 p-2.5 sm:p-3 flex flex-col gap-2.5 desk-scrollbar ${
-            activeTab === 'overview' ? 'overflow-y-auto xl:overflow-hidden' : 'overflow-y-auto'
+            activeTab === 'overview' || activeTab === 'tasks' || activeTab === 'goals'
+              ? 'overflow-y-auto xl:overflow-hidden'
+              : 'overflow-y-auto'
           }`}
         >
-          <HeroBanner
-            theme={theme}
-            quote={data.settings?.quote || '坚冰还盖着北海的时候，我看见了怒放的梅花'}
-            onSaveQuote={handleSaveQuote}
-            weeklyRate={weeklyRate}
-            weeklyDone={weeklyDone}
-            weeklyTotal={weeklyTotal}
-            todayDone={todayDone}
-            todayTotal={todayTasks.length}
-            recordedDays={data.recordedDays}
-          />
+          {activeTab !== 'tasks' && activeTab !== 'goals' && (
+            <HeroBanner
+              theme={theme}
+              quote={data.settings?.quote || '坚冰还盖着北海的时候，我看见了怒放的梅花'}
+              onSaveQuote={handleSaveQuote}
+              weeklyRate={weeklyRate}
+              weeklyDone={weeklyDone}
+              weeklyTotal={weeklyTotal}
+              todayDone={todayDone}
+              todayTotal={todayTasks.length}
+              recordedDays={data.recordedDays}
+            />
+          )}
 
           {/* Main View Switcher */}
-          {activeTab === 'tasks' ? (
-            <div className="space-y-4">
-              <FocusBoard
-                tasks={data.tasks}
-                focusDate={focusDate || today}
-                today={today}
-                highlightModule={null}
-                onShiftDay={(delta) => setFocusDate(delta === 0 ? today : shiftDateStr(focusDate || today, delta))}
-                onToggleTask={handleToggleTask}
-                onDeleteTask={handleDeleteTask}
-                onPreviewFileId={openFilePreviewById}
-              />
-              <section className="grid grid-cols-1 lg:grid-cols-12 gap-3">
-                <div className="lg:col-span-6 flex flex-col">
-                  <QuickAddTask
-                    defaultDate={focusDate || today}
-                    files={data.files}
-                    preselectedFileId={preselectedFileId}
-                    onClearPreselectedFile={() => setPreselectedFileId(null)}
-                    onCreateTask={handleCreateTask}
-                    onOpenAiBreakdown={() => { setAiDrawerMode('breakdown'); setAiDrawerOpen(true); }}
-                    onGoFiles={() => setActiveTab('files')}
-                  />
-                </div>
-                <div className="lg:col-span-6 flex flex-col">
-                  <WeeklyOverview weekTasks={weekTasks} weekBounds={weekBounds} />
-                </div>
-              </section>
-            </div>
+          {activeTab === 'tasks' || activeTab === 'goals' ? (
+            <TasksGoalsView
+              key={tasksGoalsSubView}
+              tasks={data.tasks}
+              taskSets={data.taskSets || []}
+              taskSetTemplates={data.taskSetTemplates || []}
+              goalSnapshots={data.goalSnapshots || []}
+              modules={customModules}
+              weekTasks={weekTasks}
+              weekBounds={weekBounds}
+              goals={data.goals}
+              files={data.files}
+              focusDate={focusDate || today}
+              today={today}
+              initialSubView={tasksGoalsSubView}
+              preselectedFileId={preselectedFileId}
+              onClearPreselectedFile={() => setPreselectedFileId(null)}
+              onShiftDay={(delta) => setFocusDate(delta === 0 ? today : shiftDateStr(focusDate || today, delta))}
+              onCreateTask={handleCreateTask}
+              onUpdateTask={handleUpdateTask}
+              onToggleTask={handleToggleTask}
+              onDeleteTask={handleDeleteTask}
+              onReorderTasks={handleReorderTasks}
+              onBatchTaskAction={handleBatchTaskAction}
+              onCreateTaskSet={handleCreateTaskSet}
+              onUpdateTaskSet={handleUpdateTaskSet}
+              onDeleteTaskSet={handleDeleteTaskSet}
+              onSaveTaskSetTemplate={handleSaveTaskSetTemplate}
+              onApplyTaskSetTemplate={handleApplyTaskSetTemplate}
+              onDeleteTaskSetTemplate={handleDeleteTaskSetTemplate}
+              onCreateGoalSnapshot={handleCreateGoalSnapshot}
+              onDeleteGoalSnapshot={handleDeleteGoalSnapshot}
+              onPinTaskToDeadline={handlePinTaskToDeadline}
+              onSaveCustomModules={handleSaveCustomModules}
+              onPreviewFileId={openFilePreviewById}
+              onUpdateGoal={handleUpdateGoal}
+              onOpenAiBreakdown={() => { setAiDrawerMode('breakdown'); setAiDrawerOpen(true); }}
+              onGoFiles={() => setActiveTab('files')}
+              onRefreshAll={() => refreshAll(data?.heatmap?.year, data?.heatmap?.month)}
+              onNotify={showToast}
+            />
           ) : activeTab === 'bookshelf' ? (
             <BookshelfView
               key={bookStatusFilter}
@@ -668,12 +895,6 @@ export default function App() {
                 setActiveTab('courses');
               }}
             />
-          ) : activeTab === 'goals' ? (
-            <GoalsView
-              goals={data.goals}
-              onUpdateGoal={handleUpdateGoal}
-              onOpenAiBreakdown={() => { setAiDrawerMode('breakdown'); setAiDrawerOpen(true); }}
-            />
           ) : (
             <div className="flex-1 min-h-0 flex flex-col gap-2.5">
               {highlightModule ? (
@@ -704,6 +925,8 @@ export default function App() {
                   <QuickAddTask
                     defaultDate={focusDate || today}
                     files={data.files}
+                    taskSets={data.taskSets || []}
+                    modules={customModules}
                     preselectedFileId={preselectedFileId}
                     onClearPreselectedFile={() => setPreselectedFileId(null)}
                     onCreateTask={handleCreateTask}
@@ -727,9 +950,9 @@ export default function App() {
 
               <GoalRings
                 goals={data.goals}
+                tasks={data.tasks}
                 highlightModule={highlightModule}
-                onBumpGoal={handleBumpGoal}
-                onManageGoals={() => setActiveTab('goals')}
+                onManageGoals={() => { setTasksGoalsSubView('okr'); setActiveTab('tasks'); }}
               />
 
               <section className="grid grid-cols-1 xl:grid-cols-12 gap-2.5 flex-1 min-h-[168px]">
@@ -814,13 +1037,28 @@ export default function App() {
         />
       )}
 
-      {/* Toast Notification */}
+      {/* Toast Notification with 5s Undo (#29) */}
       {toast && (
         <div
-          className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full shadow-xl border text-xs font-medium"
+          className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full shadow-xl border text-xs font-medium flex items-center gap-3"
           style={{ backgroundColor: 'var(--desk-text)', color: 'var(--desk-card)', borderColor: 'var(--desk-border)' }}
         >
-          {toast}
+          <span>{toast.text}</span>
+          {toast.onUndo && (
+            <button
+              type="button"
+              onClick={async () => {
+                const fn = toast.onUndo;
+                setToast(null);
+                await fn();
+                showToast('↩️ 已撤销操作');
+              }}
+              className="px-2.5 py-0.5 rounded-full font-bold cursor-pointer hover:opacity-85"
+              style={{ backgroundColor: 'var(--desk-accent)', color: 'var(--desk-accent-fg)' }}
+            >
+              撤销
+            </button>
+          )}
         </div>
       )}
     </div>

@@ -28,7 +28,7 @@ export default function AiDrawer({
 
   useEffect(() => {
     if (open && initialMode === 'breakdown') {
-      setInput('请结合我当前的科研与阅读目标，拆解今天最该做的 3 个任务');
+      setInput('请结合我当前的学习与语言目标，拆解今天最该做的 3 个任务');
     }
   }, [open, initialMode]);
 
@@ -198,7 +198,7 @@ export default function AiDrawer({
           <div className="flex flex-wrap gap-1.5">
             <button
               type="button"
-              onClick={() => sendMessage('结合我本周的科研与阅读方向目标，拆解今天最该做的 3 个可执行任务', true)}
+              onClick={() => sendMessage('结合我本周的学习与语言方向目标，拆解今天最该做的 3 个可执行任务', true)}
               className="px-2.5 py-1 rounded-full border text-xs cursor-pointer hover:opacity-80"
               style={{ backgroundColor: 'var(--desk-card)', borderColor: 'var(--desk-border)', color: 'var(--desk-text)' }}
             >
@@ -220,7 +220,7 @@ export default function AiDrawer({
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && sendMessage()}
-              placeholder="输入问题，例如：帮我规划明天的科研安排..."
+              placeholder="输入问题，例如：帮我规划明天的学习与工作安排..."
               className="flex-1 px-3 py-2 rounded-xl border text-xs outline-none"
               style={{ backgroundColor: 'var(--desk-card)', borderColor: 'var(--desk-border)', color: 'var(--desk-text)' }}
             />

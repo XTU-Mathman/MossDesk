@@ -329,6 +329,36 @@ export function initDatabase() {
       writing_done INTEGER NOT NULL DEFAULT 0
     );
 
+    CREATE TABLE IF NOT EXISTS task_sets (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      module TEXT NOT NULL,
+      name TEXT NOT NULL,
+      icon TEXT DEFAULT '📁',
+      color TEXT DEFAULT '#5e8b49',
+      is_archived INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS task_set_templates (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      module TEXT NOT NULL,
+      name TEXT NOT NULL,
+      icon TEXT DEFAULT '📁',
+      color TEXT DEFAULT '#5e8b49',
+      tasks_json TEXT DEFAULT '[]',
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS goal_snapshots (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      week_label TEXT NOT NULL,
+      week_start TEXT NOT NULL,
+      week_end TEXT NOT NULL,
+      goals_json TEXT DEFAULT '[]',
+      completed_tasks_json TEXT DEFAULT '[]',
+      created_at TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS focus_collections (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       name TEXT NOT NULL,
@@ -567,6 +597,43 @@ function migrateBookshelfColumns(db) {
   const fsCols = new Set(db.prepare('PRAGMA table_info(focus_sessions)').all().map((c) => c.name));
   if (!fsCols.has('interrupt_reason')) db.exec("ALTER TABLE focus_sessions ADD COLUMN interrupt_reason TEXT DEFAULT ''");
 
+  const tCols = new Set(db.prepare('PRAGMA table_info(tasks)').all().map((c) => c.name));
+  if (!tCols.has('is_daily')) db.exec('ALTER TABLE tasks ADD COLUMN is_daily INTEGER NOT NULL DEFAULT 0');
+  const tsCols = new Set(db.prepare('PRAGMA table_info(task_sets)').all().map((c) => c.name));
+  if (!tsCols.has('is_archived')) db.exec('ALTER TABLE task_sets ADD COLUMN is_archived INTEGER NOT NULL DEFAULT 0');
+  if (!tCols.has('last_done_date')) db.exec("ALTER TABLE tasks ADD COLUMN last_done_date TEXT DEFAULT ''");
+  if (!tCols.has('task_set_id')) db.exec('ALTER TABLE tasks ADD COLUMN task_set_id INTEGER NOT NULL DEFAULT 0');
+  if (!tCols.has('subtasks_json')) db.exec("ALTER TABLE tasks ADD COLUMN subtasks_json TEXT DEFAULT '[]'");
+  if (!tCols.has('sort_order')) db.exec('ALTER TABLE tasks ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0');
+  if (!tCols.has('remind_time')) db.exec("ALTER TABLE tasks ADD COLUMN remind_time TEXT DEFAULT ''");
+  if (!tCols.has('recurrence_type')) db.exec("ALTER TABLE tasks ADD COLUMN recurrence_type TEXT DEFAULT 'none'");
+  if (!tCols.has('recurrence_days')) db.exec("ALTER TABLE tasks ADD COLUMN recurrence_days TEXT DEFAULT ''");
+  if (!tCols.has('done_dates_json')) db.exec("ALTER TABLE tasks ADD COLUMN done_dates_json TEXT DEFAULT '[]'");
+  if (!tCols.has('streak')) db.exec('ALTER TABLE tasks ADD COLUMN streak INTEGER NOT NULL DEFAULT 0');
+  if (!tCols.has('skipped_date')) db.exec("ALTER TABLE tasks ADD COLUMN skipped_date TEXT DEFAULT ''");
+  // Backfill recurrence_type for legacy is_daily=1 rows
+  db.exec("UPDATE tasks SET recurrence_type = 'daily' WHERE is_daily = 1 AND (recurrence_type IS NULL OR recurrence_type = '' OR recurrence_type = 'none')");
+
+  // Migrate 4 core module names & icons: 科研/阅读/健身/理财 -> 学习/语言/工作/其他事项
+  const modMig = db.prepare("SELECT value FROM settings WHERE key = 'modules_v2_migrated'").get();
+  if (!modMig || modMig.value !== '1') {
+    const renameGoals = [
+      ['research', '学习', '📚'],
+      ['reading', '语言', '🌐'],
+      ['fitness', '工作', '💼'],
+      ['finance', '其他事项', '📦'],
+    ];
+    const updGoal = db.prepare('UPDATE goals SET module_name = ?, icon = ? WHERE module = ?');
+    for (const [mod, name, icon] of renameGoals) {
+      updGoal.run(name, icon, mod);
+    }
+    db.prepare("UPDATE files SET module = '学习' WHERE module = '科研'").run();
+    db.prepare("UPDATE files SET module = '语言' WHERE module = '阅读'").run();
+    db.prepare("UPDATE files SET module = '工作' WHERE module = '健身'").run();
+    db.prepare("UPDATE files SET module = '其他事项' WHERE module = '理财'").run();
+    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('modules_v2_migrated', '1')").run();
+  }
+
   // Ensure at least one book is marked current if books exist
   const hasCurrent = db.prepare('SELECT COUNT(*) AS cnt FROM reading WHERE is_current = 1').get().cnt;
   if (hasCurrent === 0) {
@@ -590,10 +657,10 @@ function seedFreshDatabase(db, dataDir) {
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
   `);
   const starterGoals = [
-    ['research', '科研', '🔬', '梳理本周研究问题与核心文献笔记', 50, '明确研究方法与实验基线设计', 60],
-    ['reading', '阅读', '📖', '完成 3 次深度阅读并沉淀 3 条书摘', 40, '读完当前核心专业书籍', 30],
-    ['fitness', '健身', '🏃', '本周完成 3 次有氧跑或核心训练', 30, '养成稳定的每周三次运动习惯', 50],
-    ['finance', '理财', '💰', '记录日常收支并复核月度预算', 70, '建立清晰稳定的个人收支与储备体系', 50],
+    ['research', '学习', '📚', '梳理本周核心课程与重点知识笔记', 50, '建立扎实系统的专业知识体系', 60],
+    ['reading', '语言', '🌐', '完成每日词汇复习与 2 篇听力/阅读训练', 40, '稳步提升语言听说读写综合能力', 30],
+    ['fitness', '工作', '💼', '推进本周核心项目里程碑与文档沉淀', 30, '形成高效稳定的工作节奏与产出闭环', 50],
+    ['finance', '其他事项', '📦', '清理本周生活杂项、账单与待办清单', 70, '保持日常事务井然有序、零积压', 50],
   ];
   for (const g of starterGoals) {
     insertGoal.run(...g, nowIso);
@@ -618,11 +685,11 @@ function seedFreshDatabase(db, dataDir) {
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
   `);
   const starterTasks = [
-    ['梳理本周核心研究问题并列出参考文献清单', 'research', 'P0', today, 0, null, '可把 PDF 上传至资料库后让 AI 协助提炼要点'],
-    ['整理昨日实验参数与结果记录', 'research', 'P1', yesterday, 1, nowIso, ''],
-    ['阅读《深度学习的数学》30 分钟并记录 1 条摘录', 'reading', 'P1', today, 1, nowIso, ''],
-    ['傍晚 30 分钟慢跑或室内核心拉伸', 'fitness', 'P1', today, 0, null, ''],
-    ['核对本周开支并更新月度预算表', 'finance', 'P2', today, 1, nowIso, ''],
+    ['梳理本周核心课程要点并列出复习清单', 'research', 'P0', today, 0, null, '可把 PDF 上传至资料库后让 AI 协助提炼要点'],
+    ['整理昨日课堂笔记与错题复盘', 'research', 'P1', yesterday, 1, nowIso, ''],
+    ['完成今日英语词汇打卡与 1 篇真题精听', 'reading', 'P1', today, 1, nowIso, ''],
+    ['推进本周工作核心交付项并同步进度', 'fitness', 'P1', today, 0, null, ''],
+    ['核对本周日程与生活待办事项', 'finance', 'P2', today, 1, nowIso, ''],
     ['在右上角设置中配置自己的 AI API Key（可选）', 'temp', 'P2', today, 0, null, ''],
   ];
   for (const t of starterTasks) {

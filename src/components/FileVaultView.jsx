@@ -107,7 +107,7 @@ export default function FileVaultView({
               className="px-2.5 py-1 rounded-xl border text-xs outline-none cursor-pointer"
               style={{ backgroundColor: 'var(--desk-card-soft)', borderColor: 'var(--desk-border)', color: 'var(--desk-text)' }}
             >
-              {['科研', '阅读', '健身', '理财', '临时任务'].map((m) => (
+              {['学习', '语言', '工作', '其他事项', '临时任务'].map((m) => (
                 <option key={m} value={m}>{m}</option>
               ))}
             </select>

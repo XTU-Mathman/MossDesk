@@ -37,6 +37,7 @@ export default function Sidebar({
   tasksCount,
   todayTasks = [],
   onToggleTask,
+  onQuickCreateTask,
   booksCount,
   coursesCount = 0,
   filesCount,
@@ -114,6 +115,7 @@ export default function Sidebar({
   const [dlOpen, setDlOpen] = useState(false);
   const [dlTitle, setDlTitle] = useState('');
   const [dlDate, setDlDate] = useState('');
+  const [sbQuickTask, setSbQuickTask] = useState('');
   const deadlines = React.useMemo(() => {
     try {
       const arr = JSON.parse(deadlinesJson || '[]');
@@ -172,14 +174,13 @@ export default function Sidebar({
 
   const navRailItems = [
     { id: 'overview', icon: LayoutGrid, title: '工作台总览（含每日要闻）', action: () => onSelectTab('overview') },
-    { id: 'tasks', icon: CheckSquare, title: '任务清单', action: () => onSelectTab('tasks') },
+    { id: 'tasks', icon: CheckSquare, title: '任务与目标 (OKR)', action: () => onSelectTab('tasks') },
     { id: 'focus', icon: Timer, title: '专注（番茄ToDo 自习室）', action: () => onSelectTab('focus') },
     { id: 'bookshelf', icon: Library, title: '我的书库（书架）', action: () => onSelectTab('bookshelf') },
     { id: 'courses', icon: PlayCircle, title: '在线课程（本地视频 / B站 / 网课）', action: () => onSelectTab('courses') },
     { id: 'english', icon: Languages, title: '英语学习（雅思 / 四六级）', action: () => onSelectTab('english') },
     { id: 'files', icon: FolderOpen, title: '文件资料库（上传与预览）', action: () => onSelectTab('files') },
     { id: 'knowledge', icon: BookOpen, title: '我的知识库（Markdown 笔记）', action: () => onSelectTab('knowledge') },
-    { id: 'goals', icon: Target, title: '目标管理 (OKR)', action: () => onSelectTab('goals') },
     { id: 'ai', icon: Sparkles, title: 'AI 助手', action: () => onOpenAiDrawer() },
   ];
 
@@ -458,6 +459,7 @@ export default function Sidebar({
               <div className="space-y-1.5">
                 {todayTasks.slice(0, 5).map((task) => {
                   const isDone = task.done === 1;
+                  const isRec = (task.recurrence_type && task.recurrence_type !== 'none') || task.is_daily === 1;
                   return (
                     <button
                       key={task.id}
@@ -476,13 +478,58 @@ export default function Sidebar({
                       >
                         ✓
                       </span>
-                      <span className={`text-[11px] leading-snug line-clamp-2 ${isDone ? 'line-through opacity-55' : ''}`}>
-                        {task.title}
-                      </span>
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className={`text-[11px] leading-snug line-clamp-2 ${isDone ? 'line-through opacity-55' : ''}`}>
+                          {task.title}
+                        </div>
+                        {(isRec || (task.task_set_id > 0 && task.task_set_name)) && (
+                          <div className="flex flex-wrap items-center gap-1 text-[9px]">
+                            {isRec && (
+                              <span className="px-1 py-0.5 rounded leading-none font-semibold" style={{ backgroundColor: 'var(--desk-accent-soft)', color: 'var(--desk-accent-strong)' }}>
+                                🔁 循环
+                              </span>
+                            )}
+                            {task.task_set_id > 0 && task.task_set_name && (
+                              <span className="px-1 py-0.5 rounded border leading-none truncate max-w-[110px]" style={{ borderColor: 'var(--desk-border)', color: 'var(--desk-muted)' }}>
+                                {task.task_set_icon || '📁'} {task.task_set_name}
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </div>
                     </button>
                   );
                 })}
               </div>
+            )}
+            {onQuickCreateTask && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const t = sbQuickTask.trim();
+                  if (!t) return;
+                  onQuickCreateTask(t);
+                  setSbQuickTask('');
+                }}
+                className="flex items-center gap-1 pt-1 border-t"
+                style={{ borderColor: 'var(--desk-border)' }}
+              >
+                <input
+                  value={sbQuickTask}
+                  onChange={(e) => setSbQuickTask(e.target.value)}
+                  placeholder="+ 快速加一条今日待办..."
+                  className="flex-1 min-w-0 px-2 py-1 rounded-lg border text-[11px] bg-transparent outline-none"
+                  style={{ borderColor: 'var(--desk-border)' }}
+                />
+                <button
+                  type="submit"
+                  className="p-1 rounded-lg cursor-pointer shrink-0"
+                  style={{ backgroundColor: 'var(--desk-accent)', color: 'var(--desk-accent-fg)' }}
+                  title="添加今日待办"
+                >
+                  <Plus className="w-3 h-3" />
+                </button>
+              </form>
             )}
           </div>
         </div>

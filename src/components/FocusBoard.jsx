@@ -4,6 +4,7 @@ import { MODULES } from '../constants.js';
 
 export default function FocusBoard({
   tasks,
+  modules = MODULES,
   focusDate,
   today,
   highlightModule,
@@ -65,8 +66,8 @@ export default function FocusBoard({
 
         {/* 5 Domain Columns */}
         <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-2.5 min-w-0">
-          {MODULES.map((mod) => {
-            const items = tasks.filter((t) => t.module === mod.id && t.due_date === focusDate);
+          {modules.map((mod) => {
+            const items = tasks.filter((t) => t.module === mod.id && (t.due_date === focusDate || t.is_daily === 1));
             const doneCount = items.filter((i) => i.done === 1).length;
             const dimmed = highlightModule && highlightModule !== mod.id;
 
@@ -126,6 +127,22 @@ export default function FocusBoard({
                             >
                               {t.priority}
                             </span>
+                            {t.is_daily === 1 && (
+                              <span
+                                className="px-1.5 py-0.5 rounded text-[11px] font-medium"
+                                style={{ backgroundColor: 'var(--desk-accent-soft)', color: 'var(--desk-accent-strong)' }}
+                              >
+                                🔁 每日
+                              </span>
+                            )}
+                            {t.task_set_id > 0 && t.task_set_name && (
+                              <span
+                                className="px-1.5 py-0.5 rounded text-[11px] border max-w-[120px] truncate"
+                                style={{ borderColor: 'var(--desk-border)', color: 'var(--desk-muted)' }}
+                              >
+                                {t.task_set_icon || '📁'} {t.task_set_name}
+                              </span>
+                            )}
                             {t.file_id && t.file_name && (
                               <button
                                 type="button"

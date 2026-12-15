@@ -233,7 +233,7 @@ export async function breakdownTasksWithAi(db, promptText, targetDate = getToday
     messages: [
       {
         role: 'system',
-        content: `你是高效的 GTD 任务拆解助手。根据用户的目标与请求，拆解出 3 到 4 条具体、可在 30-90 分钟内执行的子任务。module 只能是 temp / research / reading / fitness / finance 之一，priority 只能是 P0 / P1 / P2 之一，due_date 默认使用 ${targetDate}。请只输出严格 JSON 数组：[{"title":"...","module":"research","priority":"P1","due_date":"${targetDate}"}]`,
+        content: `你是高效的 GTD 任务拆解助手。根据用户的目标与请求，拆解出 3 到 4 条具体、可在 30-90 分钟内执行的子任务。module 只能是 temp(临时任务) / research(学习) / reading(语言) / fitness(工作) / finance(其他事项) 之一，priority 只能是 P0 / P1 / P2 之一，due_date 默认使用 ${targetDate}。请只输出严格 JSON 数组：[{"title":"...","module":"research","priority":"P1","due_date":"${targetDate}"}]`,
       },
       {
         role: 'user',
