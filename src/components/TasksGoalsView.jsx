@@ -50,6 +50,33 @@ const REC_LABELS = {
   monthly: '🔁 每月',
 };
 
+const SET_SEP = ' / ';
+const MAX_SET_DEPTH = 3;
+
+function getSetDepth(name = '') {
+  return String(name || '').split(SET_SEP).filter(Boolean).length;
+}
+
+function getSetShortName(name = '') {
+  const parts = String(name || '').split(SET_SEP).filter(Boolean);
+  return parts[parts.length - 1] || String(name || '');
+}
+
+function isSameOrDescendantSet(candidate, parent) {
+  if (!candidate || !parent) return false;
+  if (candidate.id === parent.id) return true;
+  if (candidate.module !== parent.module) return false;
+  return String(candidate.name || '').startsWith(`${parent.name}${SET_SEP}`);
+}
+
+function sortTaskSetsHierarchically(sets = []) {
+  return [...sets].sort((a, b) => {
+    const modCmp = String(a.module || '').localeCompare(String(b.module || ''));
+    if (modCmp !== 0) return modCmp;
+    return String(a.name || '').localeCompare(String(b.name || ''), 'zh-CN');
+  });
+}
+
 function getRecType(t) {
   if (t.recurrence_type && t.recurrence_type !== 'none') return t.recurrence_type;
   return t.is_daily === 1 ? 'daily' : 'none';
@@ -114,8 +141,18 @@ export default function TasksGoalsView({
   onNotify,
 }) {
   const [subView, setSubView] = useState(initialSubView); // 'unified' | 'matrix' | 'weekcal' | 'board' | 'okr'
-  const [scope, setScope] = useState('today'); // 'today' | 'week' | 'daily' | 'all' | 'todo' | 'overdue'
-  const [selectedModule, setSelectedModule] = useState('all');
+  const [scope, setScope] = useState(() => {
+    try { return sessionStorage.getItem('mossdesk_tasks_scope') || 'today'; } catch { return 'today'; }
+  }); // 'today' | 'week' | 'daily' | 'all' | 'todo' | 'overdue'
+  const [selectedModule, setSelectedModule] = useState(() => {
+    try { return sessionStorage.getItem('mossdesk_tasks_mod') || 'all'; } catch { return 'all'; }
+  });
+  React.useEffect(() => {
+    try {
+      sessionStorage.setItem('mossdesk_tasks_scope', scope);
+      sessionStorage.setItem('mossdesk_tasks_mod', selectedModule);
+    } catch { /* ignore */ }
+  }, [scope, selectedModule]);
   const [selectedTaskSetId, setSelectedTaskSetId] = useState(0);
   const [priorityFilter, setPriorityFilter] = useState('all');
   const [query, setQuery] = useState('');
@@ -123,6 +160,7 @@ export default function TasksGoalsView({
   // Custom Task Set Creation, Edit (#13), Archive & Templates (#14)
   const [newSetOpen, setNewSetOpen] = useState(false);
   const [newSetModule, setNewSetModule] = useState('research');
+  const [newSetParentPath, setNewSetParentPath] = useState('');
   const [newSetName, setNewSetName] = useState('');
   const [newSetIcon, setNewSetIcon] = useState('📁');
   const [newSetColor, setNewSetColor] = useState('#5e8b49');
@@ -135,10 +173,13 @@ export default function TasksGoalsView({
   const [customModulesOpen, setCustomModulesOpen] = useState(false);
   const [moduleDrafts, setModuleDrafts] = useState([]);
 
-  // Inline Subtasks expand (#1) & Detail Drawer (#2)
+  // Inline Subtasks expand (#1) & Detail Drawer (#2) & Inline Title Edit (#13) & Completed Collapse (#14)
   const [expandedTaskId, setExpandedTaskId] = useState(null);
   const [inlineSubText, setInlineSubText] = useState('');
   const [detailTaskId, setDetailTaskId] = useState(null);
+  const [inlineEditTaskId, setInlineEditTaskId] = useState(null);
+  const [inlineEditTitle, setInlineEditTitle] = useState('');
+  const [showCompletedTasks, setShowCompletedTasks] = useState(false);
 
   // Drag-and-drop (#3)
   const [dragTaskId, setDragTaskId] = useState(null);
@@ -205,15 +246,21 @@ export default function TasksGoalsView({
 
   const handleCreateSetSubmit = async (e) => {
     e.preventDefault();
-    const cleaned = newSetName.trim();
+    const cleaned = newSetName.trim().replace(/\s*\/\s*/g, '-').slice(0, 28);
     if (!cleaned) return;
+    if (newSetParentPath && getSetDepth(newSetParentPath) >= MAX_SET_DEPTH) {
+      onNotify?.(`最多支持嵌套 ${MAX_SET_DEPTH} 层子分组`);
+      return;
+    }
+    const fullName = newSetParentPath ? `${newSetParentPath}${SET_SEP}${cleaned}` : cleaned;
     await onCreateTaskSet?.({
       module: newSetModule,
-      name: cleaned,
+      name: fullName,
       icon: newSetIcon || '📁',
       color: newSetColor || '#5e8b49',
     });
     setNewSetName('');
+    setNewSetParentPath('');
     setNewSetOpen(false);
   };
 
@@ -252,9 +299,28 @@ export default function TasksGoalsView({
   const archivedSetsCount = useMemo(() => taskSets.filter((ts) => ts.is_archived === 1).length, [taskSets]);
   const visibleTaskSets = useMemo(() => {
     const base = taskSets.filter((ts) => (showArchivedSets ? ts.is_archived === 1 : ts.is_archived !== 1));
-    if (selectedModule === 'all') return base;
-    return base.filter((ts) => ts.module === selectedModule);
+    const filtered = selectedModule === 'all' ? base : base.filter((ts) => ts.module === selectedModule);
+    return sortTaskSetsHierarchically(filtered);
   }, [taskSets, selectedModule, showArchivedSets]);
+
+  const parentCandidatesForNewSet = useMemo(() => {
+    return sortTaskSetsHierarchically(
+      taskSets.filter(
+        (ts) => ts.is_archived !== 1 && ts.module === newSetModule && getSetDepth(ts.name) < MAX_SET_DEPTH,
+      ),
+    );
+  }, [taskSets, newSetModule]);
+
+  const activeTaskSetIds = useMemo(() => {
+    if (selectedTaskSetId <= 0) return null;
+    const selected = taskSets.find((ts) => ts.id === selectedTaskSetId);
+    if (!selected) return new Set([selectedTaskSetId]);
+    const ids = new Set();
+    for (const ts of taskSets) {
+      if (isSameOrDescendantSet(ts, selected)) ids.add(ts.id);
+    }
+    return ids;
+  }, [taskSets, selectedTaskSetId]);
 
   // #22 7-Day Weekly Schedule Columns (Mon..Sun)
   const weekDays7 = useMemo(() => {
@@ -300,7 +366,7 @@ export default function TasksGoalsView({
         if (scope === 'todo' && (t.done || t.skipped_date === today)) return false;
         if (scope === 'overdue' && (t.done || isRec || !t.due_date || t.due_date >= today)) return false;
         if (selectedModule !== 'all' && t.module !== selectedModule) return false;
-        if (selectedTaskSetId > 0 && Number(t.task_set_id || 0) !== selectedTaskSetId) return false;
+        if (activeTaskSetIds && !activeTaskSetIds.has(Number(t.task_set_id || 0))) return false;
         if (priorityFilter !== 'all' && t.priority !== priorityFilter) return false;
         if (q && !String(t.title || '').toLowerCase().includes(q)) return false;
         return true;
@@ -317,7 +383,7 @@ export default function TasksGoalsView({
         }
         return String(a.due_date || '').localeCompare(String(b.due_date || ''));
       });
-  }, [tasks, scope, activeDate, weekBounds, today, selectedModule, selectedTaskSetId, priorityFilter, query]);
+  }, [tasks, scope, activeDate, weekBounds, today, selectedModule, activeTaskSetIds, priorityFilter, query]);
 
   const todayTasks = tasks.filter((t) => (getRecType(t) !== 'none' ? isRecurringScheduledOn(t, today) : t.due_date === today));
   const todayDone = todayTasks.filter((t) => t.done).length;
@@ -550,15 +616,31 @@ export default function TasksGoalsView({
                         {st.done}/{st.total}
                       </span>
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => setEditingGoal(g)}
-                      className="p-1 rounded-lg border cursor-pointer hover:opacity-80 shrink-0"
-                      style={{ borderColor: 'var(--desk-border)', color: 'var(--desk-muted)' }}
-                      title="编辑目标"
-                    >
-                      <Edit3 className="w-3 h-3" />
-                    </button>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedModule(modId);
+                          setNewSetModule(modId);
+                          setNewSetParentPath('');
+                          setNewSetOpen(true);
+                        }}
+                        className="p-1 rounded-lg border cursor-pointer hover:opacity-80 shrink-0"
+                        style={{ borderColor: 'var(--desk-border)', color: 'var(--desk-accent-strong)', backgroundColor: 'var(--desk-accent-soft)' }}
+                        title={`在「${g.module_name}」下新建子分组（如：语文 / 数学）`}
+                      >
+                        <Plus className="w-3 h-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditingGoal(g)}
+                        className="p-1 rounded-lg border cursor-pointer hover:opacity-80 shrink-0"
+                        style={{ borderColor: 'var(--desk-border)', color: 'var(--desk-muted)' }}
+                        title="编辑目标"
+                      >
+                        <Edit3 className="w-3 h-3" />
+                      </button>
+                    </div>
                   </div>
 
                   <div className="space-y-1 text-[11px]">
@@ -673,7 +755,7 @@ export default function TasksGoalsView({
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="font-semibold inline-flex items-center gap-1 shrink-0" style={{ color: 'var(--desk-muted)' }}>
                     <FolderKanban className="w-3 h-3" style={{ color: 'var(--desk-accent-strong)' }} />
-                    <span>任务集</span>
+                    <span>子分组 / 任务集</span>
                   </span>
                   <button
                     type="button"
@@ -690,7 +772,10 @@ export default function TasksGoalsView({
                   {visibleTaskSets.map((ts) => {
                     const active = selectedTaskSetId === ts.id;
                     const isDrop = dropTargetKey === `set-${ts.id}`;
-                    const setTasks = tasks.filter((t) => Number(t.task_set_id || 0) === ts.id);
+                    const depth = getSetDepth(ts.name);
+                    const shortName = getSetShortName(ts.name);
+                    const matchingIds = new Set(taskSets.filter((x) => isSameOrDescendantSet(x, ts)).map((x) => x.id));
+                    const setTasks = tasks.filter((t) => matchingIds.has(Number(t.task_set_id || 0)));
                     const setDone = setTasks.filter((t) => t.done === 1).length;
                     const parentMod = moduleById.get(ts.module);
                     return (
@@ -707,8 +792,11 @@ export default function TasksGoalsView({
                               ? { backgroundColor: 'var(--desk-accent-soft)', borderColor: ts.color || 'var(--desk-accent)', color: 'var(--desk-accent-strong)', fontWeight: 600 }
                               : { borderColor: 'var(--desk-border)', backgroundColor: 'var(--desk-card)' }
                         }
-                        title="点击筛选，或直接把任务拖到此处加入任务集"
+                        title={`${parentMod ? `${parentMod.name} / ` : ''}${ts.name}（点击筛选，或把任务拖到此处）`}
                       >
+                        {depth > 1 && (
+                          <span className="text-[10px] opacity-45 font-mono select-none">{'└'.repeat(depth - 1)}</span>
+                        )}
                         <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: ts.color || '#5e8b49' }} />
                         <button
                           type="button"
@@ -716,12 +804,27 @@ export default function TasksGoalsView({
                           className="inline-flex items-center gap-1 cursor-pointer"
                         >
                           <span>{ts.icon}</span>
-                          <span>{ts.name}</span>
-                          {selectedModule === 'all' && parentMod && (
+                          <span>{shortName}</span>
+                          {selectedModule === 'all' && depth === 1 && parentMod && (
                             <span className="text-[10px] opacity-60">·{parentMod.name}</span>
                           )}
                           <span className="text-[10px] tabular-nums opacity-75">{setDone}/{setTasks.length}</span>
                         </button>
+                        {depth < MAX_SET_DEPTH && !showArchivedSets && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setNewSetModule(ts.module);
+                              setNewSetParentPath(ts.name);
+                              setNewSetOpen(true);
+                            }}
+                            className="opacity-0 group-hover:opacity-100 hover:opacity-100 cursor-pointer"
+                            style={{ color: 'var(--desk-accent-strong)' }}
+                            title={`在「${shortName}」下新建子分组（第 ${depth + 1} 层）`}
+                          >
+                            <Plus className="w-3 h-3" />
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => setEditingSet({ ...ts })}
@@ -737,7 +840,7 @@ export default function TasksGoalsView({
                             onDeleteTaskSet?.(ts.id);
                           }}
                           className="opacity-0 group-hover:opacity-100 hover:text-red-500 cursor-pointer"
-                          title="删除任务集（保留任务）"
+                          title="删除子分组（保留任务）"
                         >
                           <X className="w-3 h-3" />
                         </button>
@@ -768,12 +871,13 @@ export default function TasksGoalsView({
                       type="button"
                       onClick={() => {
                         if (selectedModule !== 'all') setNewSetModule(selectedModule);
+                        setNewSetParentPath('');
                         setNewSetOpen((v) => !v);
                       }}
                       className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-lg font-semibold cursor-pointer"
                       style={{ backgroundColor: 'var(--desk-accent-soft)', color: 'var(--desk-accent-strong)' }}
                     >
-                      <Plus className="w-3 h-3" /> 新建
+                      <Plus className="w-3 h-3" /> 新建子分组
                     </button>
                   </div>
                 </div>
@@ -782,12 +886,25 @@ export default function TasksGoalsView({
                   <form onSubmit={handleCreateSetSubmit} className="flex flex-wrap items-center gap-1.5 pt-1 border-t" style={{ borderColor: 'var(--desk-border)' }}>
                     <select
                       value={newSetModule}
-                      onChange={(e) => setNewSetModule(e.target.value)}
+                      onChange={(e) => { setNewSetModule(e.target.value); setNewSetParentPath(''); }}
                       className="px-2 py-1 rounded-lg border bg-transparent outline-none"
                       style={{ borderColor: 'var(--desk-border)' }}
+                      title="所属板块"
                     >
                       {modules.map((m) => (
                         <option key={m.id} value={m.id}>{m.icon} {m.name}</option>
+                      ))}
+                    </select>
+                    <select
+                      value={newSetParentPath}
+                      onChange={(e) => setNewSetParentPath(e.target.value)}
+                      className="px-2 py-1 rounded-lg border bg-transparent outline-none max-w-[160px]"
+                      style={{ borderColor: 'var(--desk-border)' }}
+                      title="可选上级子分组（最多嵌套 3 层）"
+                    >
+                      <option value="">作为一级子分组</option>
+                      {parentCandidatesForNewSet.map((p) => (
+                        <option key={p.id} value={p.name}>↳ {p.name}</option>
                       ))}
                     </select>
                     <select
@@ -796,7 +913,7 @@ export default function TasksGoalsView({
                       className="px-1.5 py-1 rounded-lg border bg-transparent outline-none"
                       style={{ borderColor: 'var(--desk-border)' }}
                     >
-                      {['📁', '📄', '🏆', '🎯', '💡', '📚', '💼', '🌐', '🔬', '🚀'].map((ic) => (
+                      {['📁', '📚', '📐', '📝', '🧪', '💻', '🏆', '🎯', '💡', '🌐', '🔬', '🚀'].map((ic) => (
                         <option key={ic} value={ic}>{ic}</option>
                       ))}
                     </select>
@@ -804,14 +921,14 @@ export default function TasksGoalsView({
                       autoFocus
                       value={newSetName}
                       onChange={(e) => setNewSetName(e.target.value)}
-                      placeholder="例如：论文任务集 / 竞赛任务集"
+                      placeholder={newSetParentPath ? `在「${getSetShortName(newSetParentPath)}」下新建子分组...` : '例如：语文 / 数学 / 论文 / 竞赛'}
                       className="flex-1 min-w-[140px] px-2 py-1 rounded-lg border bg-transparent outline-none"
                       style={{ borderColor: 'var(--desk-border)' }}
                     />
                     <button type="submit" className="px-2.5 py-1 rounded-lg font-semibold cursor-pointer" style={{ backgroundColor: 'var(--desk-accent)', color: 'var(--desk-accent-fg)' }}>
                       保存
                     </button>
-                    <button type="button" onClick={() => setNewSetOpen(false)} className="px-2 py-1 rounded-lg border cursor-pointer" style={{ borderColor: 'var(--desk-border)' }}>
+                    <button type="button" onClick={() => { setNewSetOpen(false); setNewSetParentPath(''); }} className="px-2 py-1 rounded-lg border cursor-pointer" style={{ borderColor: 'var(--desk-border)' }}>
                       取消
                     </button>
                   </form>
@@ -861,15 +978,17 @@ export default function TasksGoalsView({
                 </div>
               )}
 
-              {/* Row C: Scrollable Task List */}
+              {/* Row C: Scrollable Task List (#13 Inline Edit, #14 Collapsible Completed Tasks) */}
               <div className="flex-1 min-h-0 overflow-y-auto desk-scrollbar pr-1 space-y-1.5">
                 {filteredTasks.length === 0 ? (
                   <div className="h-full flex flex-col items-center justify-center text-center text-xs gap-1 py-6" style={{ color: 'var(--desk-muted)' }}>
                     <div>当前筛选条件下暂无任务</div>
-                    <div className="text-[11px]">支持拖拽任务排序或拖到上方板块/任务集改归属，点击任务可打开详情抽屉与子步骤</div>
+                    <div className="text-[11px]">支持拖拽任务排序或拖到上方板块/子分组改归属，双击标题可直接编辑</div>
                   </div>
-                ) : (
-                  filteredTasks.map((t) => {
+                ) : (() => {
+                  const activeList = filteredTasks.filter((t) => !t.done);
+                  const doneList = filteredTasks.filter((t) => t.done);
+                  const renderTaskRow = (t) => {
                     const mod = moduleById.get(t.module) || { icon: '📌', name: t.module };
                     const pStyle = PRIORITY_STYLES[t.priority] || PRIORITY_STYLES.P2;
                     const recType = getRecType(t);
@@ -880,11 +999,12 @@ export default function TasksGoalsView({
                     const subDone = subs.filter((s) => s.done).length;
                     const isExpanded = expandedTaskId === t.id;
                     const isSelectedBatch = selectedIds.includes(t.id);
+                    const isInlineEditing = inlineEditTaskId === t.id;
 
                     return (
                       <div
                         key={t.id}
-                        draggable={!batchMode}
+                        draggable={!batchMode && !isInlineEditing}
                         onDragStart={() => setDragTaskId(t.id)}
                         onDragEnd={() => { setDragTaskId(null); setDropTargetKey(''); }}
                         onDragOver={(e) => { e.preventDefault(); setDropTargetKey(`task-${t.id}`); }}
@@ -893,7 +1013,7 @@ export default function TasksGoalsView({
                         style={{
                           backgroundColor: isSelectedBatch ? 'var(--desk-accent-soft)' : 'var(--desk-card-soft)',
                           borderColor: dropTargetKey === `task-${t.id}` ? 'var(--desk-accent)' : isOverdue ? 'var(--desk-danger-text)' : 'var(--desk-border)',
-                          opacity: t.done || isSkipped ? 0.6 : 1,
+                          opacity: t.done || isSkipped ? 0.65 : 1,
                         }}
                       >
                         <div className="group flex items-center gap-2 px-2.5 py-2">
@@ -932,14 +1052,51 @@ export default function TasksGoalsView({
                             >
                               <CalendarClock className="w-3.5 h-3.5" />
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => setDetailTaskId(t.id)}
-                              className={`text-left font-medium truncate max-w-full cursor-pointer hover:underline ${t.done || isSkipped ? 'line-through' : ''}`}
-                              title="点击打开任务详情抽屉"
-                            >
-                              {t.title}
-                            </button>
+                            {isInlineEditing ? (
+                              <form
+                                onSubmit={async (e) => {
+                                  e.preventDefault();
+                                  const next = inlineEditTitle.trim();
+                                  setInlineEditTaskId(null);
+                                  if (next && next !== t.title) {
+                                    await onUpdateTask?.(t.id, { title: next });
+                                  }
+                                }}
+                                className="flex-1 min-w-[140px]"
+                              >
+                                <input
+                                  autoFocus
+                                  value={inlineEditTitle}
+                                  onChange={(e) => setInlineEditTitle(e.target.value)}
+                                  onBlur={async () => {
+                                    const next = inlineEditTitle.trim();
+                                    setInlineEditTaskId(null);
+                                    if (next && next !== t.title) {
+                                      await onUpdateTask?.(t.id, { title: next });
+                                    }
+                                  }}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Escape') { setInlineEditTaskId(null); }
+                                  }}
+                                  className="w-full px-2 py-0.5 rounded-lg border text-xs outline-none font-medium"
+                                  style={{ backgroundColor: 'var(--desk-card)', borderColor: 'var(--desk-accent)', color: 'var(--desk-text)' }}
+                                />
+                              </form>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setDetailTaskId(t.id)}
+                                onDoubleClick={(e) => {
+                                  e.stopPropagation();
+                                  setInlineEditTaskId(t.id);
+                                  setInlineEditTitle(t.title || '');
+                                }}
+                                className={`text-left font-medium truncate max-w-full cursor-pointer hover:underline ${t.done || isSkipped ? 'line-through' : ''}`}
+                                title="单击打开详情抽屉 · 双击就地修改标题"
+                              >
+                                {t.title}
+                              </button>
+                            )}
                             <div className="flex flex-wrap items-center gap-1 text-[10px]">
                               <span className="px-1.5 py-0.5 rounded font-semibold leading-none" style={{ backgroundColor: pStyle.bg, color: pStyle.fg }}>
                                 {pStyle.label}
@@ -1095,8 +1252,30 @@ export default function TasksGoalsView({
                         )}
                       </div>
                     );
-                  })
-                )}
+                  };
+                  return (
+                    <>
+                      {activeList.map(renderTaskRow)}
+                      {doneList.length > 0 && (
+                        <div className="pt-1.5 space-y-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setShowCompletedTasks((v) => !v)}
+                            className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl border text-[11px] font-semibold cursor-pointer transition hover:opacity-85"
+                            style={{ backgroundColor: 'var(--desk-card-soft)', borderColor: 'var(--desk-border)', color: 'var(--desk-muted)' }}
+                          >
+                            <span className="inline-flex items-center gap-1.5">
+                              {showCompletedTasks ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+                              <span>✅ 已完成 ({doneList.length})</span>
+                            </span>
+                            <span className="text-[10px] opacity-75">{showCompletedTasks ? '点击收起' : '点击展开'}</span>
+                          </button>
+                          {showCompletedTasks && doneList.map(renderTaskRow)}
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
               </div>
             </div>
 

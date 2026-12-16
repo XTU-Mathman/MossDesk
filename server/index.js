@@ -53,6 +53,7 @@ import {
   startDailyNewsScheduler,
 } from './news.js';
 import {
+  decodeTextBuffer,
   extractEpubCoverBuffer,
   getEpubChapterContent,
   parseEpubBook,
@@ -2358,6 +2359,27 @@ export function createMossServer() {
         });
         res.end(zipBuf);
         return;
+      }
+
+      // Full untruncated text preview from disk (for .md / .txt / code / LaTeX)
+      const fullTextMatch = pathname.match(/^\/api\/files\/(\d+)\/text$/);
+      if (fullTextMatch && method === 'GET') {
+        const fid = Number(fullTextMatch[1]);
+        const file = db.prepare('SELECT * FROM files WHERE id = ?').get(fid);
+        if (!file) return sendJson(res, 404, { error: '文件不存在' });
+        try {
+          const absPath = resolveSafeDataPath(dataDir, file.rel_path);
+          if (fs.existsSync(absPath)) {
+            const stat = fs.statSync(absPath);
+            if (stat.size <= 10 * 1024 * 1024) {
+              const buf = fs.readFileSync(absPath);
+              const decoded = decodeTextBuffer(buf).text || '';
+              return sendJson(res, 200, { text: decoded, length: decoded.length });
+            }
+          }
+        } catch { /* fall back to extracted_text */ }
+        const fallback = String(file.extracted_text || '');
+        return sendJson(res, 200, { text: fallback, length: fallback.length });
       }
 
       // #7 Offline Office Preview (.docx / .xlsx / .csv)

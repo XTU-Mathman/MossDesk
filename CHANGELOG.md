@@ -2,6 +2,34 @@
 
 All notable changes to **MossDesk** are documented in this file.
 
+## [1.1.0] - 2026-12-16 — 3-Level Nested Categories, Full-Text Reading Suite & 26 UX Polish Upgrades
+
+### 1. Universal 3-Level Nested Categories & Organization
+- **File Vault Full-Row Tree Groups (Up to 3 Levels)**: Replaced compact inline pills with full-width indented tree rows supporting expand/collapse, recursive file counts, inline child group creation (`+`), drag-and-drop file assignment onto any group level, and double-click / pencil inline renaming with automatic descendant & file path sync.
+- **Tasks & Goals Nested Sub-Groups (Up to 3 Levels)**: Added one-click `+` sub-group creation directly on the 4 core module cards, parent sub-group selector in the task-set bar, hover `+` for level-2/level-3 nesting, and hierarchical task filtering & completion aggregation.
+- **Bookshelf & Online Courses 3-Level Sub-Categories**: Upgraded both modules with 3-tier cascading category filter bars (Level 1 → Level 2 → Level 3 with quick `+ 新建子分类` buttons), indented full-row tree category managers, and drag-and-drop card-to-category reassignment.
+
+### 2. Full-Text Document Preview & WPS-Style Reading Experience
+- **Untruncated Full-Text Preview (`GET /api/files/:id/text`)**: Kept `/api/bootstrap` ultra-fast while loading complete disk text on demand (up to 10 MB with UTF-8/GBK auto-detection and client caching) for Markdown, LaTeX, plain text, and source code. Raised Office preview limits (`10,000` Word paragraphs, `5,000` CSV rows, `20` Excel sheets × `3,000` rows).
+- **WPS-Style Always-Visible Draggable Scrollbar (`.doc-scrollbar`)**: Added a 13px tactile right-side scrollbar with dedicated track and 48px minimum thumb height across all document previews and the Knowledge Base Markdown reader.
+- **Document Outline Sidebar (TOC)**: Auto-extracts `H1–H3` / Word headings into a collapsible right-side outline with smooth jump and active-section tracking.
+- **In-Preview `Ctrl+F` Keyword Search**: Floating find bar with live match highlighting, match counter (`3/18`), and `↑ / ↓ / Enter` navigation.
+- **Multi-File Preview Tabs**: Keeps up to 6 recently opened documents in a top tab strip for instant side-by-side switching.
+- **Typography & Layout Controls**: Live `A- / A+` font size (`12–22px`), line-height cycling (`1.5 / 1.8 / 2.1`), centered vs. wide-screen toggle, plus floating bottom-right reading progress `%` and one-click `↑ 顶部 / ↓ 底部` buttons.
+- **One-Click Code Block & LaTeX Formula Copy**: Injected copy buttons onto rendered `<pre><code>` blocks and enabled click-to-copy raw LaTeX source on all KaTeX formulas.
+- **Text Selection Action Menu**: Highlighting any passage in preview pops up a floating menu for one-click **Ask AI**, **Save to Knowledge Base Note**, or **Copy**.
+
+### 3. Universal Anti-Accidental-Delete Protection
+- **Global Styled Confirm-Delete Modal (`ConfirmModal`)**: Intercepts all 25+ destructive API endpoints (`DELETE`, Recycle Bin empty, batch delete/trash) plus client-only deletions (custom groups, book/course categories, deadlines, file tags) with a theme-aware confirmation dialog supporting `Enter` / `Esc`.
+
+### 4. Tasks, Bookshelf, Courses, Focus & English QoL Upgrades
+- **Natural Language Task Parsing**: Quick Add Task automatically recognizes dates (`今天 / 明天 / 后天 / 下周三 / M月D日`), times (`19:00 / 晚上8点半`), and recurrence (`每天 / 工作日 / 每周三`) with live preview badges.
+- **Task Inline Editing, Collapsible Done & 5s Undo**: Double-click any task title to edit inline, auto-collapse completed tasks into a clean `已完成 (N)` drawer, and undo completions/deletions within 5 seconds via the Dynamic Island toast.
+- **Bookshelf & Courses Right-Click Context Menus & Quick-Resume Strips**: Right-click any book or course card for instant open, pin, category switch, edit, study plan, or remove; top quick-resume strips jump straight back to recent books/courses.
+- **Draggable Floating Pomodoro Capsule + Soft Chime + `+5m` Extend + Task Link**: Toggleable translucent floating timer capsule across all tabs, gentle 3-note harmonic bell chime with mute toggle, one-click `+5 分钟继续` after finishing, and task-linked focus logging.
+- **English Instant Word Lookup Popover**: Double-click or highlight any English word in reading, listening, writing, or past papers to look it up in the local 8,000+ vocab database, play human audio, and add to the vocab book in one click.
+- **Global Shortcuts Cheat Sheet (`?`), Filter State Memory, Deadline Pinning & Empty-State CTAs**: Press `?` anywhere for the full keyboard shortcuts guide; `sessionStorage` remembers active filters across modules; Sidebar deadlines support pinning and ≤7-day urgency bars; empty groups/categories provide direct upload/import buttons.
+
 ## [1.0.0] - 2026-12-16 — Official Desktop Release
 ### Desktop Packaging & Engineering
 - **Windows One-Click Installer & Portable Build**: Added `electron-builder` NSIS installer (`.exe`) and portable build (`npm run dist:win`), custom 256×256 vector-style app icon (`build/icon.png` / `build/icon.ico`), and frosted startup Splash Screen.

@@ -27,8 +27,58 @@ import { api } from '../api.js';
 import { renderMarkdownWithLatex } from '../utils/renderMarkdown.js';
 import { POSTER_THEMES, renderQuotePosterDataUrl, renderReadingReportDataUrl } from '../utils/quotePoster.js';
 import BookReaderModal from './BookReaderModal.jsx';
+import { confirmDelete } from '../utils/confirmDialog.js';
 
 const DEFAULT_BOOK_CATEGORIES = ['小说文学', '专业技术', '科研专著', '社科人文', '人物传记', '随笔杂谈'];
+const BOOK_CAT_SEP = ' / ';
+const MAX_BOOK_CAT_DEPTH = 3;
+
+function getBookCatDepth(path = '') {
+  return String(path || '').split(BOOK_CAT_SEP).filter(Boolean).length;
+}
+
+function getBookCatShortName(path = '') {
+  const parts = String(path || '').split(BOOK_CAT_SEP).filter(Boolean);
+  return parts[parts.length - 1] || String(path || '');
+}
+
+function isInBookCatOrDescendant(bookCat = '', filterCat = '') {
+  if (!filterCat || filterCat === '全部') return true;
+  const bc = String(bookCat || '');
+  return bc === filterCat || bc.startsWith(`${filterCat}${BOOK_CAT_SEP}`);
+}
+
+function buildBookCatTree(paths = []) {
+  const roots = [];
+  const map = new Map();
+  const ensure = (raw) => {
+    const parts = String(raw || '').split(BOOK_CAT_SEP).filter(Boolean).slice(0, MAX_BOOK_CAT_DEPTH);
+    if (!parts.length) return null;
+    const norm = parts.join(BOOK_CAT_SEP);
+    if (map.has(norm)) return map.get(norm);
+    const node = { path: norm, name: parts[parts.length - 1], depth: parts.length, children: [] };
+    map.set(norm, node);
+    if (parts.length === 1) {
+      roots.push(node);
+    } else {
+      const parent = ensure(parts.slice(0, -1).join(BOOK_CAT_SEP));
+      if (parent && !parent.children.some((c) => c.path === norm)) {
+        parent.children.push(node);
+      }
+    }
+    return node;
+  };
+  for (const p of paths) ensure(p);
+  return roots;
+}
+
+function flattenBookCatTree(nodes = [], out = []) {
+  for (const n of nodes) {
+    out.push(n);
+    if (n.children?.length) flattenBookCatTree(n.children, out);
+  }
+  return out;
+}
 
 const STATUS_TABS = [
   { id: 'all', label: '全部藏书' },
@@ -254,18 +304,46 @@ export default function BookshelfView({
   const [customCategories, setCustomCategories] = useState(() => parseSavedCategories(savedCategories));
   const [catManagerOpen, setCatManagerOpen] = useState(false);
   const [newCategoryInput, setNewCategoryInput] = useState('');
+  const [newCategoryParent, setNewCategoryParent] = useState('');
+  const [ctxMenu, setCtxMenu] = useState(null); // { book, x, y }
+
+  useEffect(() => {
+    if (!ctxMenu) return undefined;
+    const close = () => setCtxMenu(null);
+    window.addEventListener('click', close);
+    window.addEventListener('scroll', close, true);
+    return () => {
+      window.removeEventListener('click', close);
+      window.removeEventListener('scroll', close, true);
+    };
+  }, [ctxMenu]);
+
+  const openBookCtxMenu = (e, book) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const x = Math.min(e.clientX, window.innerWidth - 210);
+    const y = Math.min(e.clientY, window.innerHeight - 260);
+    setCtxMenu({ book, x: Math.max(8, x), y: Math.max(8, y) });
+  };
 
   useEffect(() => {
     setCustomCategories(parseSavedCategories(savedCategories));
   }, [savedCategories]);
 
-  const allCategories = useMemo(() => {
+  const bookCatTree = useMemo(() => {
     const set = new Set(customCategories);
     for (const b of books) {
       if (b.category && b.category.trim()) set.add(b.category.trim());
     }
-    return Array.from(set);
+    return buildBookCatTree(Array.from(set));
   }, [customCategories, books]);
+
+  const flatBookCatNodes = useMemo(() => flattenBookCatTree(bookCatTree), [bookCatTree]);
+
+  const allCategories = useMemo(() => flatBookCatNodes.map((n) => n.path), [flatBookCatNodes]);
+
+  const customBookCatTree = useMemo(() => buildBookCatTree(customCategories), [customCategories]);
+  const flatCustomBookCatNodes = useMemo(() => flattenBookCatTree(customBookCatTree), [customBookCatTree]);
 
   const persistCategories = async (nextList) => {
     const clean = Array.from(new Set(nextList.map((s) => s.trim()).filter(Boolean)));
@@ -279,7 +357,31 @@ export default function BookshelfView({
     try { return localStorage.getItem('mossdesk_shelf_display') || 'grid'; } catch { return 'grid'; }
   }); // 'grid' | 'list'
   const [statusFilter, setStatusFilter] = useState(initialStatusFilter);
-  const [categoryFilter, setCategoryFilter] = useState('全部');
+  const [categoryFilter, setCategoryFilter] = useState(() => {
+    try { return sessionStorage.getItem('mossdesk_books_cat') || '全部'; } catch { return '全部'; }
+  });
+  const [dragBookId, setDragBookId] = useState(null);
+  const [dropCatPath, setDropCatPath] = useState('');
+
+  useEffect(() => {
+    try { sessionStorage.setItem('mossdesk_books_cat', categoryFilter); } catch { /* ignore */ }
+  }, [categoryFilter]);
+
+  const handleDropBookOnCat = async (catPath) => {
+    if (!dragBookId || !catPath) return;
+    const bid = dragBookId;
+    setDragBookId(null);
+    setDropCatPath('');
+    await onUpdateBook?.(bid, { category: catPath });
+    onNotify?.(`📚 已将书籍移至「${catPath}」`);
+  };
+
+  const recentReadingBooks = useMemo(() => {
+    return [...books]
+      .filter((b) => b.status === 'reading' || b.last_read_at || (b.progress || 0) > 0)
+      .sort((a, b) => String(b.last_read_at || b.updated_at || '').localeCompare(String(a.last_read_at || a.updated_at || '')))
+      .slice(0, 2);
+  }, [books]);
   const [groupFilter, setGroupFilter] = useState('全部');
   const [sortBy, setSortBy] = useState('pinned');
   const [query, setQuery] = useState('');
@@ -401,7 +503,7 @@ export default function BookshelfView({
     const kw = query.trim().toLowerCase();
     const list = books.filter((b) => {
       if (statusFilter !== 'all' && b.status !== statusFilter) return false;
-      if (categoryFilter !== '全部' && b.category !== categoryFilter) return false;
+      if (categoryFilter !== '全部' && !isInBookCatOrDescendant(b.category, categoryFilter)) return false;
       if (groupFilter !== '全部' && (b.shelf_group || '') !== groupFilter) return false;
       if (kw && !b.title.toLowerCase().includes(kw) && !(b.author || '').toLowerCase().includes(kw) && !(b.shelf_group || '').toLowerCase().includes(kw)) return false;
       return true;
@@ -480,11 +582,11 @@ export default function BookshelfView({
 
   const handleBatchDelete = async () => {
     if (!selectedIds.size || batchBusy) return;
-    if (!window.confirm(`确定要将选中的 ${selectedIds.size} 本书籍从书架移出吗？`)) return;
+    if (!(await confirmDelete(`选中的 ${selectedIds.size} 本书籍`, '移出后相关阅读进度与笔记将一并移除。'))) return;
     setBatchBusy(true);
     try {
       for (const id of Array.from(selectedIds)) {
-        await api.deleteBook(id);
+        await api.deleteBook(id, { skipConfirm: true });
       }
       await onRefreshAll?.();
       onNotify?.(`已批量移出 ${selectedIds.size} 本书籍`);
@@ -881,44 +983,184 @@ export default function BookshelfView({
               </div>
             </div>
 
-            {/* Row 2: Interactive Custom Category Pills + Manage Categories */}
-            <div className="flex items-center gap-1.5 overflow-x-auto desk-scrollbar pb-0.5 text-xs">
-              <span className="inline-flex items-center gap-1 text-[11px] shrink-0 mr-0.5" style={{ color: 'var(--desk-muted)' }}>
-                <Tag className="w-3 h-3" /> 分类:
-              </span>
-              {['全部', ...allCategories].map((cat) => {
-                const active = categoryFilter === cat;
-                return (
-                  <button
-                    key={cat}
-                    type="button"
-                    onClick={() => setCategoryFilter(cat)}
-                    className="px-2.5 py-0.5 rounded-full border shrink-0 cursor-pointer transition"
-                    style={{
-                      borderColor: active ? 'var(--desk-accent)' : 'var(--desk-border)',
-                      backgroundColor: active ? 'var(--desk-accent-soft)' : 'transparent',
-                      color: active ? 'var(--desk-accent-strong)' : 'var(--desk-muted)',
-                      fontWeight: active ? 600 : 400,
-                    }}
-                  >
-                    {cat}
-                  </button>
-                );
-              })}
-              <button
-                type="button"
-                onClick={() => setCatManagerOpen(true)}
-                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border border-dashed shrink-0 cursor-pointer transition hover:opacity-85"
-                style={{ borderColor: 'var(--desk-border-strong)', color: 'var(--desk-accent-strong)' }}
-                title="新增、删除或自定义书籍分类"
-              >
-                <SlidersHorizontal className="w-3 h-3" />
-                <span>管理分类</span>
-              </button>
-            </div>
+            {/* Row 2: Hierarchical Custom Category Navigation (Up to 3 levels) */}
+            {(() => {
+              const activeParts = categoryFilter === '全部' ? [] : categoryFilter.split(BOOK_CAT_SEP).filter(Boolean);
+              const activeL1 = activeParts[0] || '';
+              const activeL2Path = activeParts.length >= 2 ? `${activeParts[0]}${BOOK_CAT_SEP}${activeParts[1]}` : '';
+              const l1Node = bookCatTree.find((n) => n.path === activeL1) || null;
+              const l2Node = l1Node?.children?.find((n) => n.path === activeL2Path) || null;
+              const canQuickAddChild = categoryFilter !== '全部' && getBookCatDepth(categoryFilter) < MAX_BOOK_CAT_DEPTH;
+
+              return (
+                <div className="space-y-1.5 text-xs">
+                  <div className="flex items-center gap-1.5 overflow-x-auto desk-scrollbar pb-0.5">
+                    <span className="inline-flex items-center gap-1 text-[11px] shrink-0 mr-0.5" style={{ color: 'var(--desk-muted)' }}>
+                      <Tag className="w-3 h-3" /> 分类:
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setCategoryFilter('全部')}
+                      className="px-2.5 py-0.5 rounded-full border shrink-0 cursor-pointer transition"
+                      style={{
+                        borderColor: categoryFilter === '全部' ? 'var(--desk-accent)' : 'var(--desk-border)',
+                        backgroundColor: categoryFilter === '全部' ? 'var(--desk-accent-soft)' : 'transparent',
+                        color: categoryFilter === '全部' ? 'var(--desk-accent-strong)' : 'var(--desk-muted)',
+                        fontWeight: categoryFilter === '全部' ? 600 : 400,
+                      }}
+                    >
+                      全部 ({books.length})
+                    </button>
+                    {bookCatTree.map((node) => {
+                      const active = activeL1 === node.path;
+                      const isDrop = dropCatPath === node.path;
+                      const cnt = books.filter((b) => isInBookCatOrDescendant(b.category, node.path)).length;
+                      return (
+                        <button
+                          key={node.path}
+                          type="button"
+                          onDragOver={(e) => { if (dragBookId) { e.preventDefault(); setDropCatPath(node.path); } }}
+                          onDragLeave={() => setDropCatPath('')}
+                          onDrop={(e) => { e.preventDefault(); handleDropBookOnCat(node.path); }}
+                          onClick={() => setCategoryFilter(categoryFilter === node.path ? '全部' : node.path)}
+                          className="px-2.5 py-0.5 rounded-full border shrink-0 cursor-pointer transition inline-flex items-center gap-1"
+                          style={{
+                            borderColor: isDrop || active ? 'var(--desk-accent)' : 'var(--desk-border)',
+                            backgroundColor: isDrop ? 'var(--desk-accent)' : active ? 'var(--desk-accent-soft)' : 'transparent',
+                            color: isDrop ? 'var(--desk-accent-fg)' : active ? 'var(--desk-accent-strong)' : 'var(--desk-muted)',
+                            fontWeight: isDrop || active ? 600 : 400,
+                          }}
+                          title="点击筛选，或直接拖入书籍改分类"
+                        >
+                          <span>{node.name}</span>
+                          {cnt > 0 && <span className="text-[10px] opacity-75 tabular-nums">{cnt}</span>}
+                          {node.children.length > 0 && <span className="text-[9px] opacity-60">▾</span>}
+                        </button>
+                      );
+                    })}
+                    <button
+                      type="button"
+                      onClick={() => { setNewCategoryParent(''); setCatManagerOpen(true); }}
+                      className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border border-dashed shrink-0 cursor-pointer transition hover:opacity-85"
+                      style={{ borderColor: 'var(--desk-border-strong)', color: 'var(--desk-accent-strong)' }}
+                      title="新增、删除或自定义多级书籍分类"
+                    >
+                      <SlidersHorizontal className="w-3 h-3" />
+                      <span>管理分类</span>
+                    </button>
+                  </div>
+
+                  {/* Level 2 Sub-Categories Strip */}
+                  {l1Node && (l1Node.children.length > 0 || canQuickAddChild) && (
+                    <div className="flex items-center gap-1.5 overflow-x-auto desk-scrollbar pl-2 text-[11px]">
+                      <span className="shrink-0 opacity-60" style={{ color: 'var(--desk-muted)' }}>↳ {l1Node.name} 子分类:</span>
+                      {l1Node.children.map((sub) => {
+                        const active = activeL2Path === sub.path;
+                        const isDrop = dropCatPath === sub.path;
+                        const cnt = books.filter((b) => isInBookCatOrDescendant(b.category, sub.path)).length;
+                        return (
+                          <button
+                            key={sub.path}
+                            type="button"
+                            onDragOver={(e) => { if (dragBookId) { e.preventDefault(); setDropCatPath(sub.path); } }}
+                            onDragLeave={() => setDropCatPath('')}
+                            onDrop={(e) => { e.preventDefault(); handleDropBookOnCat(sub.path); }}
+                            onClick={() => setCategoryFilter(categoryFilter === sub.path ? l1Node.path : sub.path)}
+                            className="px-2 py-0.5 rounded-lg border shrink-0 cursor-pointer transition inline-flex items-center gap-1"
+                            style={{
+                              borderColor: isDrop || active ? 'var(--desk-accent)' : 'var(--desk-border)',
+                              backgroundColor: isDrop ? 'var(--desk-accent)' : active ? 'var(--desk-accent-soft)' : 'var(--desk-card-soft)',
+                              color: isDrop ? 'var(--desk-accent-fg)' : active ? 'var(--desk-accent-strong)' : 'var(--desk-text)',
+                              fontWeight: isDrop || active ? 600 : 400,
+                            }}
+                          >
+                            <span>{sub.name}</span>
+                            {cnt > 0 && <span className="text-[10px] opacity-70 tabular-nums">{cnt}</span>}
+                            {sub.children.length > 0 && <span className="text-[9px] opacity-60">▾</span>}
+                          </button>
+                        );
+                      })}
+                      <button
+                        type="button"
+                        onClick={() => { setNewCategoryParent(l1Node.path); setCatManagerOpen(true); }}
+                        className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-lg border border-dashed shrink-0 cursor-pointer"
+                        style={{ borderColor: 'var(--desk-border-strong)', color: 'var(--desk-accent-strong)' }}
+                        title={`在「${l1Node.name}」下新建二级子分类`}
+                      >
+                        <Plus className="w-3 h-3" /> 新建子分类
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Level 3 Sub-Categories Strip */}
+                  {l2Node && (
+                    <div className="flex items-center gap-1.5 overflow-x-auto desk-scrollbar pl-6 text-[11px]">
+                      <span className="shrink-0 opacity-60" style={{ color: 'var(--desk-muted)' }}>↳ {l2Node.name} 细分类:</span>
+                      {l2Node.children.map((sub3) => {
+                        const active = categoryFilter === sub3.path;
+                        const isDrop = dropCatPath === sub3.path;
+                        const cnt = books.filter((b) => isInBookCatOrDescendant(b.category, sub3.path)).length;
+                        return (
+                          <button
+                            key={sub3.path}
+                            type="button"
+                            onDragOver={(e) => { if (dragBookId) { e.preventDefault(); setDropCatPath(sub3.path); } }}
+                            onDragLeave={() => setDropCatPath('')}
+                            onDrop={(e) => { e.preventDefault(); handleDropBookOnCat(sub3.path); }}
+                            onClick={() => setCategoryFilter(active ? l2Node.path : sub3.path)}
+                            className="px-2 py-0.5 rounded-lg border shrink-0 cursor-pointer transition inline-flex items-center gap-1"
+                            style={{
+                              borderColor: isDrop || active ? 'var(--desk-accent)' : 'var(--desk-border)',
+                              backgroundColor: isDrop ? 'var(--desk-accent)' : active ? 'var(--desk-accent-soft)' : 'var(--desk-card-soft)',
+                              color: isDrop ? 'var(--desk-accent-fg)' : active ? 'var(--desk-accent-strong)' : 'var(--desk-text)',
+                              fontWeight: isDrop || active ? 600 : 400,
+                            }}
+                          >
+                            <span>{sub3.name}</span>
+                            {cnt > 0 && <span className="text-[10px] opacity-70 tabular-nums">{cnt}</span>}
+                          </button>
+                        );
+                      })}
+                      <button
+                        type="button"
+                        onClick={() => { setNewCategoryParent(l2Node.path); setCatManagerOpen(true); }}
+                        className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-lg border border-dashed shrink-0 cursor-pointer"
+                        style={{ borderColor: 'var(--desk-border-strong)', color: 'var(--desk-accent-strong)' }}
+                        title={`在「${l2Node.name}」下新建三级细分类`}
+                      >
+                        <Plus className="w-3 h-3" /> 新建细分类
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
           </div>
         )}
       </div>
+
+      {/* #16 Recent Reading Quick-Resume Strip */}
+      {viewMode === 'shelf' && recentReadingBooks.length > 0 && (
+        <div className="desk-card rounded-2xl px-4 py-2.5 flex flex-wrap items-center gap-2.5 text-xs">
+          <span className="text-[11px] font-bold shrink-0 inline-flex items-center gap-1" style={{ color: 'var(--desk-accent-strong)' }}>
+            <BookOpen className="w-3.5 h-3.5" /> 继续上次阅读
+          </span>
+          {recentReadingBooks.map((rb) => (
+            <button
+              key={rb.id}
+              type="button"
+              onClick={() => (rb.file_id ? openBuiltInReader(rb) : openBookDetail(rb))}
+              className="inline-flex items-center gap-2 px-3 py-1 rounded-xl border cursor-pointer hover:opacity-90 transition max-w-[280px]"
+              style={{ backgroundColor: 'var(--desk-card-soft)', borderColor: 'var(--desk-border)' }}
+            >
+              <span className="font-semibold truncate">《{rb.title}》</span>
+              <span className="text-[10px] px-1.5 py-0.5 rounded-md tabular-nums shrink-0 font-semibold" style={{ backgroundColor: 'var(--desk-accent-soft)', color: 'var(--desk-accent-strong)' }}>
+                {rb.progress || 0}%
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Batch Action Bar */}
       {viewMode === 'shelf' && batchMode && (
@@ -1163,7 +1405,11 @@ export default function BookshelfView({
                 return (
                   <div
                     key={book.id}
+                    draggable={!batchMode}
+                    onDragStart={() => setDragBookId(book.id)}
+                    onDragEnd={() => { setDragBookId(null); setDropCatPath(''); }}
                     onClick={() => (batchMode ? toggleSelectBook(book.id) : openBookDetail(book))}
+                    onContextMenu={(e) => openBookCtxMenu(e, book)}
                     className="px-4 py-3 flex items-center gap-3.5 cursor-pointer transition hover:opacity-95"
                     style={{
                       backgroundColor: checked ? 'var(--desk-accent-soft)' : 'transparent',
@@ -1243,7 +1489,14 @@ export default function BookshelfView({
             {filteredBooks.map((book) => {
               const checked = selectedIds.has(book.id);
               return (
-                <div key={book.id} className="group flex flex-col gap-2.5 min-w-0">
+                <div
+                  key={book.id}
+                  draggable={!batchMode}
+                  onDragStart={() => setDragBookId(book.id)}
+                  onDragEnd={() => { setDragBookId(null); setDropCatPath(''); }}
+                  onContextMenu={(e) => openBookCtxMenu(e, book)}
+                  className="group flex flex-col gap-2.5 min-w-0"
+                >
                   {/* Book Cover + Batch Checkbox + Frosted Quick Action Overlay */}
                   <div
                     className="relative cursor-pointer"
@@ -1357,7 +1610,87 @@ export default function BookshelfView({
         </div>
       )}
 
-      {/* Custom Category Manager Modal */}
+      {/* #15 Right-Click Context Menu for Book Cards */}
+      {ctxMenu && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="fixed z-[95] w-48 desk-card rounded-2xl p-1.5 shadow-2xl border text-xs space-y-0.5 view-enter"
+          style={{ left: `${ctxMenu.x}px`, top: `${ctxMenu.y}px`, borderColor: 'var(--desk-border-strong)' }}
+        >
+          <div className="px-2 py-1 text-[10px] font-bold truncate border-b mb-1" style={{ borderColor: 'var(--desk-border)', color: 'var(--desk-muted)' }}>
+            📚 {ctxMenu.book.title}
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              const b = ctxMenu.book;
+              setCtxMenu(null);
+              b.file_id ? openBuiltInReader(b) : openBookDetail(b);
+            }}
+            className="w-full text-left px-2.5 py-1.5 rounded-xl hover:bg-black/5 cursor-pointer flex items-center gap-2 font-medium"
+          >
+            <BookOpen className="w-3.5 h-3.5" style={{ color: 'var(--desk-accent-strong)' }} />
+            <span>{ctxMenu.book.file_id ? '开始 / 继续阅读' : '查看详情与笔记'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const b = ctxMenu.book;
+              setCtxMenu(null);
+              onUpdateBook(b.id, { is_pinned: b.is_pinned === 1 ? 0 : 1 });
+            }}
+            className="w-full text-left px-2.5 py-1.5 rounded-xl hover:bg-black/5 cursor-pointer flex items-center gap-2"
+          >
+            <Pin className="w-3.5 h-3.5" />
+            <span>{ctxMenu.book.is_pinned === 1 ? '取消置顶' : '置顶到书架最前'}</span>
+          </button>
+          <div className="px-2 py-1 space-y-1">
+            <div className="text-[10px]" style={{ color: 'var(--desk-muted)' }}>快速改分类</div>
+            <select
+              value={ctxMenu.book.category || ''}
+              onChange={async (e) => {
+                const cat = e.target.value;
+                const b = ctxMenu.book;
+                setCtxMenu(null);
+                await onUpdateBook(b.id, { category: cat });
+                onNotify?.(`已将《${b.title}》移至「${cat}」`);
+              }}
+              className="w-full px-2 py-1 rounded-lg border text-[11px] outline-none cursor-pointer"
+              style={{ backgroundColor: 'var(--desk-card-soft)', borderColor: 'var(--desk-border)', color: 'var(--desk-text)' }}
+            >
+              {allCategories.map((c) => <option key={c} value={c}>{c}</option>)}
+            </select>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              const b = ctxMenu.book;
+              setCtxMenu(null);
+              openBookDetail(b);
+            }}
+            className="w-full text-left px-2.5 py-1.5 rounded-xl hover:bg-black/5 cursor-pointer flex items-center gap-2"
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            <span>编辑书籍详情</span>
+          </button>
+          <div className="border-t my-1" style={{ borderColor: 'var(--desk-border)' }} />
+          <button
+            type="button"
+            onClick={() => {
+              const b = ctxMenu.book;
+              setCtxMenu(null);
+              onDeleteBook?.(b.id);
+            }}
+            className="w-full text-left px-2.5 py-1.5 rounded-xl hover:bg-red-500/10 cursor-pointer flex items-center gap-2 font-medium"
+            style={{ color: 'var(--desk-danger-text)' }}
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span>移出书架</span>
+          </button>
+        </div>
+      )}
+
+      {/* Custom Category Manager Modal (Supports up to 3 levels) */}
       {catManagerOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/45 backdrop-blur-[2px]"
@@ -1366,7 +1699,7 @@ export default function BookshelfView({
           <div className="w-full max-w-md desk-card rounded-2xl overflow-hidden shadow-2xl text-xs">
             <div className="px-4 py-3 border-b flex items-center justify-between" style={{ backgroundColor: 'var(--desk-sidebar)', borderColor: 'var(--desk-border)' }}>
               <span className="text-sm font-semibold flex items-center gap-1.5">
-                <Tag className="w-4 h-4" /> 自定义书库分类
+                <Tag className="w-4 h-4" /> 自定义书库分类（最多嵌套 3 层）
               </span>
               <button type="button" onClick={() => setCatManagerOpen(false)} className="w-7 h-7 rounded-xl border flex items-center justify-center cursor-pointer" style={{ borderColor: 'var(--desk-border)', backgroundColor: 'var(--desk-card)' }}>
                 <X className="w-4 h-4" />
@@ -1377,59 +1710,114 @@ export default function BookshelfView({
               <form
                 onSubmit={async (e) => {
                   e.preventDefault();
-                  const val = newCategoryInput.trim();
-                  if (!val) return;
-                  if (!customCategories.includes(val)) {
-                    await persistCategories([...customCategories, val]);
-                    onNotify?.(`已添加分类「${val}」`);
+                  const seg = newCategoryInput.trim().replace(/\s*\/\s*/g, '-').slice(0, 24);
+                  if (!seg) return;
+                  if (newCategoryParent && getBookCatDepth(newCategoryParent) >= MAX_BOOK_CAT_DEPTH) {
+                    onNotify?.(`最多支持嵌套 ${MAX_BOOK_CAT_DEPTH} 层分类`);
+                    return;
+                  }
+                  const fullPath = newCategoryParent ? `${newCategoryParent}${BOOK_CAT_SEP}${seg}` : seg;
+                  if (!customCategories.includes(fullPath)) {
+                    await persistCategories([...customCategories, fullPath]);
+                    onNotify?.(`已添加分类「${fullPath}」`);
                   }
                   setNewCategoryInput('');
                 }}
-                className="flex items-center gap-2"
+                className="space-y-2"
               >
-                <input
-                  type="text"
-                  value={newCategoryInput}
-                  onChange={(e) => setNewCategoryInput(e.target.value)}
-                  placeholder="输入新分类名称（如 机器学习 / 悬疑推理 / 轻小说）"
-                  className="flex-1 px-3 py-1.5 rounded-xl border outline-none"
+                <select
+                  value={newCategoryParent}
+                  onChange={(e) => setNewCategoryParent(e.target.value)}
+                  className="w-full px-2.5 py-1.5 rounded-xl border outline-none"
                   style={{ backgroundColor: 'var(--desk-card-soft)', borderColor: 'var(--desk-border)', color: 'var(--desk-text)' }}
-                />
-                <button
-                  type="submit"
-                  className="px-3.5 py-1.5 rounded-xl font-semibold cursor-pointer shrink-0"
-                  style={{ backgroundColor: 'var(--desk-accent)', color: 'var(--desk-accent-fg)' }}
+                  title="选择上级分类"
                 >
-                  添加
-                </button>
+                  <option value="">作为一级主分类</option>
+                  {flatCustomBookCatNodes
+                    .filter((n) => n.depth < MAX_BOOK_CAT_DEPTH)
+                    .map((n) => (
+                      <option key={n.path} value={n.path}>
+                        ↳ 归属：{n.path}
+                      </option>
+                    ))}
+                </select>
+                <div className="flex items-center gap-2">
+                  <input
+                    autoFocus
+                    type="text"
+                    value={newCategoryInput}
+                    onChange={(e) => setNewCategoryInput(e.target.value)}
+                    placeholder={newCategoryParent ? `在「${getBookCatShortName(newCategoryParent)}」下新建子分类...` : '输入新分类名称（如 机器学习 / 悬疑推理）'}
+                    className="flex-1 px-3 py-1.5 rounded-xl border outline-none"
+                    style={{ backgroundColor: 'var(--desk-card-soft)', borderColor: 'var(--desk-border)', color: 'var(--desk-text)' }}
+                  />
+                  <button
+                    type="submit"
+                    className="px-3.5 py-1.5 rounded-xl font-semibold cursor-pointer shrink-0"
+                    style={{ backgroundColor: 'var(--desk-accent)', color: 'var(--desk-accent-fg)' }}
+                  >
+                    添加
+                  </button>
+                </div>
               </form>
 
               <div className="space-y-1.5">
-                <div style={{ color: 'var(--desk-muted)' }}>当前分类列表（点击 × 移除）：</div>
-                <div className="flex flex-wrap gap-1.5">
-                  {customCategories.map((cat) => (
-                    <span
-                      key={cat}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border"
-                      style={{ backgroundColor: 'var(--desk-card-soft)', borderColor: 'var(--desk-border)' }}
-                    >
-                      <span>{cat}</span>
-                      {customCategories.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            const next = customCategories.filter((c) => c !== cat);
-                            await persistCategories(next);
-                            if (categoryFilter === cat) setCategoryFilter('全部');
-                          }}
-                          className="cursor-pointer opacity-60 hover:opacity-100"
-                          title="删除此分类"
-                        >
-                          <X className="w-3 h-3" />
-                        </button>
-                      )}
-                    </span>
-                  ))}
+                <div style={{ color: 'var(--desk-muted)' }}>当前分类树（点 + 新建子分类，点 × 移除）：</div>
+                <div className="max-h-60 overflow-y-auto desk-scrollbar space-y-1 pr-0.5">
+                  {flatCustomBookCatNodes.map((node) => {
+                    const cnt = books.filter((b) => isInBookCatOrDescendant(b.category, node.path)).length;
+                    const indentPx = node.depth === 1 ? 10 : node.depth === 2 ? 26 : 42;
+                    return (
+                      <div
+                        key={node.path}
+                        className="w-full flex items-center justify-between gap-2 pr-2 py-1.5 rounded-xl border transition"
+                        style={{
+                          paddingLeft: `${indentPx}px`,
+                          backgroundColor: newCategoryParent === node.path ? 'var(--desk-accent-soft)' : 'var(--desk-card-soft)',
+                          borderColor: newCategoryParent === node.path ? 'var(--desk-accent)' : 'var(--desk-border)',
+                        }}
+                      >
+                        <span className="truncate flex items-center gap-1.5 min-w-0">
+                          {node.depth > 1 && <span className="opacity-45 font-mono text-[10px]">└</span>}
+                          <span className="truncate font-medium">{node.name}</span>
+                          <span className="text-[10px] opacity-60 tabular-nums shrink-0">({cnt})</span>
+                        </span>
+                        <div className="flex items-center gap-1 shrink-0">
+                          {node.depth < MAX_BOOK_CAT_DEPTH && (
+                            <button
+                              type="button"
+                              onClick={() => setNewCategoryParent(node.path)}
+                              className="p-0.5 rounded hover:bg-black/10 cursor-pointer"
+                              style={{ color: 'var(--desk-accent-strong)' }}
+                              title={`在「${node.name}」下新建第 ${node.depth + 1} 层子分类`}
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                          {customCategories.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                if (!(await confirmDelete(`书籍分类「${node.path}」`, '该分类及下级子分类将被移除，书籍本身保留。'))) return;
+                                const next = customCategories.filter((c) => !isInBookCatOrDescendant(c, node.path));
+                                await persistCategories(next.length ? next : ['随笔杂谈']);
+                                if (categoryFilter !== '全部' && isInBookCatOrDescendant(categoryFilter, node.path)) {
+                                  setCategoryFilter('全部');
+                                }
+                                if (newCategoryParent && isInBookCatOrDescendant(newCategoryParent, node.path)) {
+                                  setNewCategoryParent('');
+                                }
+                              }}
+                              className="p-0.5 rounded cursor-pointer opacity-60 hover:opacity-100 hover:text-red-500"
+                              title="删除此分类及下级子分类（书籍保留）"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             </div>
@@ -1439,6 +1827,8 @@ export default function BookshelfView({
                 type="button"
                 onClick={async () => {
                   await persistCategories([...DEFAULT_BOOK_CATEGORIES]);
+                  setNewCategoryParent('');
+                  setCategoryFilter('全部');
                   onNotify?.('已恢复默认书籍分类');
                 }}
                 className="px-3 py-1 rounded-xl border cursor-pointer"

@@ -901,6 +901,35 @@ mark.reader-note-hl[data-hl-color="pink"] {
   background-color: color-mix(in srgb, var(--desk-accent) 55%, transparent);
 }
 
+/* WPS-style Always-Visible Draggable Document Scrollbar */
+.doc-scrollbar {
+  scrollbar-width: auto;
+  scrollbar-color: var(--desk-accent) var(--desk-card-soft);
+}
+.doc-scrollbar::-webkit-scrollbar {
+  width: 13px;
+  height: 13px;
+}
+.doc-scrollbar::-webkit-scrollbar-track {
+  background: color-mix(in srgb, var(--desk-border) 38%, transparent);
+  border-left: 1px solid var(--desk-border);
+  border-radius: 0 12px 12px 0;
+}
+.doc-scrollbar::-webkit-scrollbar-thumb {
+  background-color: color-mix(in srgb, var(--desk-muted) 55%, transparent);
+  border-radius: 9999px;
+  border: 3px solid transparent;
+  background-clip: content-box;
+  min-height: 48px;
+  cursor: pointer;
+}
+.doc-scrollbar::-webkit-scrollbar-thumb:hover {
+  background-color: color-mix(in srgb, var(--desk-accent) 82%, transparent);
+}
+.doc-scrollbar::-webkit-scrollbar-thumb:active {
+  background-color: var(--desk-accent);
+}
+
 /* #26 Dynamic Island Toast Pop & Countdown Bar */
 @keyframes toastPop {
   0% { opacity: 0; transform: translate(-50%, 16px) scale(0.94); }

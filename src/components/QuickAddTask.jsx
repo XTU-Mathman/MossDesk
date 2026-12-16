@@ -12,6 +12,113 @@ const WEEKDAY_OPTS = [
   { v: '0', l: '日' },
 ];
 
+// #9 Natural Language Date / Time / Recurrence Parser
+function formatLocalDate(dt) {
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+}
+
+function parseNaturalTaskInput(raw = '', baseDateStr = '') {
+  let text = String(raw || '').trim();
+  if (!text) return null;
+  const base = baseDateStr ? new Date(`${baseDateStr}T00:00:00`) : new Date();
+  if (Number.isNaN(base.getTime())) return null;
+
+  let parsedDate = null;
+  let parsedTime = null;
+  let parsedRec = null;
+  let parsedRecDays = '';
+  const badges = [];
+
+  // Recurrence: 每天 / 每日 / 工作日 / 每周一..日
+  if (/(?:每天|每日)/.test(text)) {
+    parsedRec = 'daily';
+    text = text.replace(/(?:每天|每日)/g, '').trim();
+    badges.push('🔁 每日');
+  } else if (/工作日/.test(text)) {
+    parsedRec = 'weekdays';
+    text = text.replace(/工作日/g, '').trim();
+    badges.push('🔁 工作日');
+  } else {
+    const wkMatch = text.match(/每周([一二三四五六日天])/);
+    if (wkMatch) {
+      const map = { 一: '1', 二: '2', 三: '3', 四: '4', 五: '5', 六: '6', 日: '0', 天: '0' };
+      parsedRec = 'weekly';
+      parsedRecDays = map[wkMatch[1]] || '1';
+      text = text.replace(wkMatch[0], '').trim();
+      badges.push(`🔁 每周${wkMatch[1]}`);
+    }
+  }
+
+  // Relative dates: 今天 / 明天 / 后天 / 大后天 / 下周X / M月D日
+  const relMatch = text.match(/(今天|明天|后天|大后天)/);
+  if (relMatch) {
+    const offset = { 今天: 0, 明天: 1, 后天: 2, 大后天: 3 }[relMatch[1]];
+    const d = new Date(base.getTime() + offset * 86400000);
+    parsedDate = formatLocalDate(d);
+    text = text.replace(relMatch[0], '').trim();
+    badges.push(`📅 ${relMatch[1]} (${parsedDate.slice(5)})`);
+  } else {
+    const nextWkMatch = text.match(/(下周|本周)([一二三四五六日天])/);
+    if (nextWkMatch) {
+      const map = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 日: 7, 天: 7 };
+      const targetDow = map[nextWkMatch[2]];
+      const curDow = base.getDay() === 0 ? 7 : base.getDay();
+      let delta = targetDow - curDow;
+      if (nextWkMatch[1] === '下周') delta += 7;
+      else if (delta < 0) delta += 7;
+      const d = new Date(base.getTime() + delta * 86400000);
+      parsedDate = formatLocalDate(d);
+      text = text.replace(nextWkMatch[0], '').trim();
+      badges.push(`📅 ${nextWkMatch[0]} (${parsedDate.slice(5)})`);
+    } else {
+      const mdMatch = text.match(/(\d{1,2})月(\d{1,2})[日号]?/);
+      if (mdMatch) {
+        const m = Number(mdMatch[1]);
+        const day = Number(mdMatch[2]);
+        if (m >= 1 && m <= 12 && day >= 1 && day <= 31) {
+          const d = new Date(base.getFullYear(), m - 1, day);
+          if (d < base) d.setFullYear(d.getFullYear() + 1);
+          parsedDate = formatLocalDate(d);
+          text = text.replace(mdMatch[0], '').trim();
+          badges.push(`📅 ${parsedDate.slice(5)}`);
+        }
+      }
+    }
+  }
+
+  // Time: 19:00 / 8:30 / 晚上8点半 / 下午3点 / 早上9点
+  const colonTime = text.match(/\b([01]?\d|2[0-3]):([0-5]\d)\b/);
+  if (colonTime) {
+    parsedTime = `${String(Number(colonTime[1])).padStart(2, '0')}:${colonTime[2]}`;
+    text = text.replace(colonTime[0], '').trim();
+    badges.push(`⏰ ${parsedTime}`);
+  } else {
+    const cnTime = text.match(/(早上|上午|中午|下午|晚上)?(\d{1,2})点(半|([0-5]?\d)分?)?/);
+    if (cnTime) {
+      let h = Number(cnTime[2]);
+      const period = cnTime[1] || '';
+      if ((period === '下午' || period === '晚上') && h < 12) h += 12;
+      if (period === '中午' && h < 11) h += 12;
+      const min = cnTime[3] === '半' ? 30 : cnTime[4] ? Number(cnTime[4]) : 0;
+      if (h >= 0 && h <= 23 && min >= 0 && min <= 59) {
+        parsedTime = `${String(h).padStart(2, '0')}:${String(min).padStart(2, '0')}`;
+        text = text.replace(cnTime[0], '').trim();
+        badges.push(`⏰ ${parsedTime}`);
+      }
+    }
+  }
+
+  if (!badges.length) return null;
+  return {
+    cleanTitle: text.replace(/\s+/g, ' ').trim() || raw.trim(),
+    dueDate: parsedDate,
+    remindTime: parsedTime,
+    recurrenceType: parsedRec,
+    recurrenceDays: parsedRecDays,
+    badges,
+  };
+}
+
 export default function QuickAddTask({
   defaultDate,
   files,
@@ -35,7 +142,10 @@ export default function QuickAddTask({
   const [submitting, setSubmitting] = useState(false);
 
   const moduleTaskSets = useMemo(
-    () => taskSets.filter((ts) => ts.module === moduleId),
+    () =>
+      taskSets
+        .filter((ts) => ts.module === moduleId && ts.is_archived !== 1)
+        .sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'zh-CN')),
     [taskSets, moduleId],
   );
 
@@ -62,22 +172,34 @@ export default function QuickAddTask({
     setRecurrenceDays(next.length ? next.join(',') : '1');
   };
 
+  const nlpParsed = useMemo(
+    () => parseNaturalTaskInput(title, defaultDate),
+    [title, defaultDate],
+  );
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     const cleaned = title.trim();
     if (!cleaned || submitting) return;
     setSubmitting(true);
     try {
+      const finalTitle = nlpParsed?.cleanTitle || cleaned;
+      const finalDate = nlpParsed?.dueDate || dueDate || defaultDate;
+      const finalTime = nlpParsed?.remindTime || remindTime;
+      const finalRec = nlpParsed?.recurrenceType || recurrenceType;
+      const finalRecDays = nlpParsed?.recurrenceType === 'weekly'
+        ? nlpParsed.recurrenceDays
+        : (finalRec === 'weekly' || finalRec === 'monthly' ? recurrenceDays : '');
       await onCreateTask({
-        title: cleaned,
+        title: finalTitle,
         priority,
         module: moduleId,
-        due_date: dueDate || defaultDate,
+        due_date: finalDate,
         file_id: fileId ? Number(fileId) : null,
-        is_daily: recurrenceType !== 'none' ? 1 : 0,
-        recurrence_type: recurrenceType,
-        recurrence_days: recurrenceType === 'weekly' || recurrenceType === 'monthly' ? recurrenceDays : '',
-        remind_time: remindTime,
+        is_daily: finalRec !== 'none' ? 1 : 0,
+        recurrence_type: finalRec,
+        recurrence_days: finalRecDays,
+        remind_time: finalTime,
         task_set_id: taskSetId ? Number(taskSetId) : 0,
       });
       setTitle('');
@@ -112,10 +234,18 @@ export default function QuickAddTask({
           type="text"
           value={title}
           onChange={(e) => setTitle(e.target.value)}
-          placeholder="输入任务内容，回车直接创建..."
+          placeholder="输入任务，如：明天 19:00 复习数理方程..."
           className="w-full px-2.5 py-1.5 rounded-xl border text-xs outline-none transition"
           style={{ backgroundColor: 'var(--desk-card-soft)', borderColor: 'var(--desk-border)', color: 'var(--desk-text)' }}
         />
+        {nlpParsed && (
+          <div className="flex flex-wrap items-center gap-1 text-[10px] px-1" style={{ color: 'var(--desk-accent-strong)' }}>
+            <span>✨ 智能识别:</span>
+            {nlpParsed.badges.map((b) => (
+              <span key={b} className="px-1.5 py-0.5 rounded-md font-medium" style={{ backgroundColor: 'var(--desk-accent-soft)' }}>{b}</span>
+            ))}
+          </div>
+        )}
 
         <div className="grid grid-cols-3 gap-1.5">
           <select

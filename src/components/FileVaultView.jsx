@@ -46,6 +46,7 @@ import {
   BookOpen,
   Check,
   CheckSquare,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Copy,
@@ -90,6 +91,7 @@ import {
 import { api } from '../api.js';
 import { MODULES, formatBytes } from '../constants.js';
 import { looksLikeMarkdownOrLatex, renderMarkdownWithLatex } from '../utils/renderMarkdown.js';
+import { confirmDelete } from '../utils/confirmDialog.js';
 
 const CODE_EXTS = new Set([
   'js', 'jsx', 'ts', 'tsx', 'py', 'java', 'c', 'cpp', 'h', 'hpp', 'cs', 'go', 'rs',
@@ -99,6 +101,67 @@ const CODE_EXTS = new Set([
 const AUDIO_EXTS = new Set(['mp3', 'wav', 'ogg', 'm4a', 'flac', 'aac']);
 const VIDEO_EXTS = new Set(['mp4', 'webm', 'mkv', 'mov', 'm4v']);
 const OFFICE_EXTS = new Set(['docx', 'xlsx', 'csv', 'tsv']);
+const GROUP_SEP = ' / ';
+const MAX_GROUP_DEPTH = 3;
+
+function getGroupDepth(path = '') {
+  return String(path || '').split(GROUP_SEP).filter(Boolean).length;
+}
+
+function getGroupShortName(path = '') {
+  const parts = String(path || '').split(GROUP_SEP).filter(Boolean);
+  return parts[parts.length - 1] || String(path || '');
+}
+
+function isInGroupOrDescendant(fileModule = '', groupPath = '') {
+  if (!groupPath) return false;
+  const fm = String(fileModule || '');
+  return fm === groupPath || fm.startsWith(`${groupPath}${GROUP_SEP}`);
+}
+
+function buildGroupTree(paths = []) {
+  const roots = [];
+  const nodeMap = new Map();
+
+  const ensureNode = (fullPath) => {
+    if (nodeMap.has(fullPath)) return nodeMap.get(fullPath);
+    const parts = fullPath.split(GROUP_SEP).filter(Boolean).slice(0, MAX_GROUP_DEPTH);
+    if (!parts.length) return null;
+    const normalized = parts.join(GROUP_SEP);
+    if (nodeMap.has(normalized)) return nodeMap.get(normalized);
+    const node = {
+      path: normalized,
+      name: parts[parts.length - 1],
+      depth: parts.length,
+      children: [],
+    };
+    nodeMap.set(normalized, node);
+    if (parts.length === 1) {
+      roots.push(node);
+    } else {
+      const parentPath = parts.slice(0, -1).join(GROUP_SEP);
+      const parent = ensureNode(parentPath);
+      if (parent && !parent.children.some((c) => c.path === normalized)) {
+        parent.children.push(node);
+      }
+    }
+    return node;
+  };
+
+  for (const raw of paths) {
+    const cleaned = String(raw || '').trim();
+    if (cleaned) ensureNode(cleaned);
+  }
+  return roots;
+}
+
+function flattenGroupTree(nodes = [], out = []) {
+  for (const n of nodes) {
+    out.push(n);
+    if (n.children?.length) flattenGroupTree(n.children, out);
+  }
+  return out;
+}
 
 function getExt(name = '') {
   const m = String(name).toLowerCase().match(/\.([a-z0-9]+)$/);
@@ -378,21 +441,50 @@ export default function FileVaultView({
   const [activeFolderId, setActiveFolderId] = useState(0);
   const [activeTag, setActiveTag] = useState('');
   const [catFilter, setCatFilter] = useState('all');
-  const [moduleFilter, setModuleFilter] = useState('all');
+  const [moduleFilter, setModuleFilter] = useState(() => {
+    try { return sessionStorage.getItem('mossdesk_vault_group') || 'all'; } catch { return 'all'; }
+  });
+  useEffect(() => {
+    try { sessionStorage.setItem('mossdesk_vault_group', moduleFilter); } catch { /* ignore */ }
+  }, [moduleFilter]);
   const [sortBy, setSortBy] = useState('newest'); // 'newest' | 'size' | 'name' | 'opened'
   const [viewLayout, setViewLayout] = useState('grid'); // 'grid' | 'list'
   const [searchQuery, setSearchQuery] = useState('');
   const [uploadModule, setUploadModule] = useState('未分组');
   const [newGroupOpen, setNewGroupOpen] = useState(false);
   const [newGroupName, setNewGroupName] = useState('');
+  const [newSubGroupParent, setNewSubGroupParent] = useState(null);
+  const [newSubGroupName, setNewSubGroupName] = useState('');
+  const [renamingGroupPath, setRenamingGroupPath] = useState(null);
+  const [renamingGroupDraft, setRenamingGroupDraft] = useState('');
+  const [collapsedGroups, setCollapsedGroups] = useState({});
+  const [dropGroupPath, setDropGroupPath] = useState(null);
   const [draggingUpload, setDraggingUpload] = useState(false);
 
-  // Full-Size Dedicated Preview Modal
+  // Full-Size Dedicated Preview Modal + #1-#8 Reading Suite
   const [fullPreviewFile, setFullPreviewFile] = useState(null);
+  const [openPreviewTabs, setOpenPreviewTabs] = useState([]); // #7 Multi-file tabs
   const [fullOfficePreview, setFullOfficePreview] = useState(null);
   const [fullOfficeLoading, setFullOfficeLoading] = useState(false);
   const [fullOfficeSheetIdx, setFullOfficeSheetIdx] = useState(0);
   const [fullRawTextMode, setFullRawTextMode] = useState(false);
+  // #1 TOC, #2 Ctrl+F Find, #3 Scroll Progress, #4 Typography, #8 Selection Menu
+  const [previewTocOpen, setPreviewTocOpen] = useState(true);
+  const [previewHeadings, setPreviewHeadings] = useState([]);
+  const [activeHeadingIdx, setActiveHeadingIdx] = useState(0);
+  const [previewFontSize, setPreviewFontSize] = useState(14);
+  const [previewLineHeight, setPreviewLineHeight] = useState(1.8);
+  const [previewWide, setPreviewWide] = useState(false);
+  const [previewScrollPct, setPreviewScrollPct] = useState(0);
+  const [previewCanScroll, setPreviewCanScroll] = useState(false);
+  const [findOpen, setFindOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState('');
+  const [findMatchesCount, setFindMatchesCount] = useState(0);
+  const [findActiveIdx, setFindActiveIdx] = useState(0);
+  const [selectionMenu, setSelectionMenu] = useState(null); // { text, x, y }
+  const previewScrollRef = useRef(null);
+  const previewBodyRef = useRef(null);
+  const findInputRef = useRef(null);
 
   // #22 Clipboard Ctrl+V Paste Upload (screenshots & files)
   useEffect(() => {
@@ -446,6 +538,9 @@ export default function FileVaultView({
   const [officePreview, setOfficePreview] = useState(null);
   const [officeLoading, setOfficeLoading] = useState(false);
   const [officeSheetIdx, setOfficeSheetIdx] = useState(0);
+  const fullTextCacheRef = useRef(new Map());
+  const [textCacheVer, setTextCacheVer] = useState(0);
+  const [loadingTextIds, setLoadingTextIds] = useState({});
   const [codeCopied, setCodeCopied] = useState(false);
   const [mediaRate, setMediaRate] = useState(1);
   const mediaRef = useRef(null);
@@ -478,6 +573,46 @@ export default function FileVaultView({
     return pool.find((f) => f.id === previewFile.id) || previewFile;
   }, [previewFile, files, trashedFiles, navMode]);
 
+  const ensureFullText = (file) => {
+    if (!file || !file.id) return;
+    if (fullTextCacheRef.current.has(file.id)) return;
+    const kind = getFileKind(file);
+    if (kind !== 'text' && kind !== 'code' && !file.extracted_text) return;
+    setLoadingTextIds((prev) => ({ ...prev, [file.id]: true }));
+    api.getFileFullText(file.id)
+      .then((res) => {
+        fullTextCacheRef.current.set(file.id, String(res?.text ?? file.extracted_text ?? ''));
+        setTextCacheVer((v) => v + 1);
+      })
+      .catch(() => {
+        fullTextCacheRef.current.set(file.id, String(file.extracted_text || ''));
+        setTextCacheVer((v) => v + 1);
+      })
+      .finally(() => {
+        setLoadingTextIds((prev) => {
+          const next = { ...prev };
+          delete next[file.id];
+          return next;
+        });
+      });
+  };
+
+  const selectedFullText = useMemo(() => {
+    if (!selectedFile) return '';
+    if (fullTextCacheRef.current.has(selectedFile.id)) {
+      return fullTextCacheRef.current.get(selectedFile.id);
+    }
+    return selectedFile.extracted_text || '';
+  }, [selectedFile, textCacheVer]);
+
+  const fullPreviewText = useMemo(() => {
+    if (!fullPreviewFile) return '';
+    if (fullTextCacheRef.current.has(fullPreviewFile.id)) {
+      return fullTextCacheRef.current.get(fullPreviewFile.id);
+    }
+    return fullPreviewFile.extracted_text || '';
+  }, [fullPreviewFile, textCacheVer]);
+
   // Sync inspector drafts & load Office preview when selectedFile changes
   useEffect(() => {
     if (!selectedFile) {
@@ -500,6 +635,7 @@ export default function FileVaultView({
     } else {
       setOfficePreview(null);
     }
+    ensureFullText(selectedFile);
 
     // Load file AI chat history (#20)
     setFileChatLoading(true);
@@ -607,7 +743,7 @@ export default function FileVaultView({
         if (navMode === 'starred' && !f.is_starred) return false;
         if (navMode === 'folder' && Number(f.folder_id || 0) !== activeFolderId) return false;
         if (activeTag && !parseTags(f.tags_json).includes(activeTag)) return false;
-        if (moduleFilter !== 'all' && f.module !== moduleFilter) return false;
+        if (moduleFilter !== 'all' && !isInGroupOrDescendant(f.module, moduleFilter)) return false;
         if (catFilter !== 'all') {
           const k = getFileKind(f);
           if (catFilter === 'media' && k !== 'audio' && k !== 'video') return false;
@@ -668,8 +804,19 @@ export default function FileVaultView({
     const id = dragFileId;
     setDragFileId(null);
     setDropFolderId(null);
+    setDropGroupPath(null);
     await onUpdateFile(id, { folder_id: fid });
     onNotify?.('📁 已移动文件到目标文件夹');
+  };
+
+  const handleDropFileOnGroup = async (groupPath) => {
+    if (!dragFileId) return;
+    const id = dragFileId;
+    setDragFileId(null);
+    setDropFolderId(null);
+    setDropGroupPath(null);
+    await onUpdateFile(id, { module: groupPath });
+    onNotify?.(`📂 已移动文件到分组「${groupPath}」`);
   };
 
   const handleSaveInspector = async () => {
@@ -697,6 +844,7 @@ export default function FileVaultView({
 
   const handleRemoveTag = async (tg) => {
     if (!selectedFile) return;
+    if (!(await confirmDelete(`标签 #${tg}`))) return;
     const next = parseTags(selectedFile.tags_json).filter((x) => x !== tg);
     const updated = await onUpdateFile(selectedFile.id, { tags: next });
     if (updated) onSetPreviewFile(updated);
@@ -746,7 +894,7 @@ export default function FileVaultView({
   // Highlighted code HTML (#9)
   const codeHighlightedHtml = useMemo(() => {
     if (!selectedFile || getFileKind(selectedFile) !== 'code') return '';
-    const src = selectedFile.extracted_text || '';
+    const src = selectedFullText;
     if (!src) return '';
     try {
       const ext = getExt(selectedFile.original_name);
@@ -755,13 +903,32 @@ export default function FileVaultView({
     } catch {
       return '';
     }
-  }, [selectedFile]);
+  }, [selectedFile, selectedFullText]);
 
   const markdownHtml = useMemo(() => {
     if (!selectedFile || getFileKind(selectedFile) !== 'text') return '';
-    if (!looksLikeMarkdownOrLatex(selectedFile.original_name, selectedFile.extracted_text)) return '';
-    return renderMarkdownWithLatex(selectedFile.extracted_text || '').html;
-  }, [selectedFile]);
+    if (!looksLikeMarkdownOrLatex(selectedFile.original_name, selectedFullText)) return '';
+    return renderMarkdownWithLatex(selectedFullText).html;
+  }, [selectedFile, selectedFullText]);
+
+  const fullPreviewCodeHtml = useMemo(() => {
+    if (!fullPreviewFile || getFileKind(fullPreviewFile) !== 'code') return '';
+    const src = fullPreviewText;
+    if (!src) return '';
+    try {
+      const ext = getExt(fullPreviewFile.original_name);
+      if (hljs.getLanguage(ext)) return hljs.highlight(src, { language: ext }).value;
+      return hljs.highlightAuto(src).value;
+    } catch {
+      return '';
+    }
+  }, [fullPreviewFile, fullPreviewText]);
+
+  const fullPreviewMarkdownHtml = useMemo(() => {
+    if (!fullPreviewFile || fullRawTextMode || getFileKind(fullPreviewFile) !== 'text') return '';
+    if (!looksLikeMarkdownOrLatex(fullPreviewFile.original_name, fullPreviewText)) return '';
+    return renderMarkdownWithLatex(fullPreviewText).html;
+  }, [fullPreviewFile, fullRawTextMode, fullPreviewText]);
 
   const renderIcon = (f) => {
     const k = getFileKind(f);
@@ -793,10 +960,216 @@ export default function FileVaultView({
     } else {
       setFullOfficePreview(null);
     }
-    const onKey = (e) => { if (e.key === 'Escape') setFullPreviewFile(null); };
+    ensureFullText(fullPreviewFile);
+    setSelectionMenu(null);
+    setPreviewScrollPct(0);
+    setFindMatchesCount(0);
+    setFindActiveIdx(0);
+    const onKey = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        setFindOpen(true);
+        requestAnimationFrame(() => findInputRef.current?.focus());
+        return;
+      }
+      if (e.key === 'Escape') {
+        if (findOpen) {
+          setFindOpen(false);
+          setFindQuery('');
+        } else if (selectionMenu) {
+          setSelectionMenu(null);
+        } else {
+          setFullPreviewFile(null);
+        }
+      }
+    };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [fullPreviewFile?.id]);
+  }, [fullPreviewFile?.id, findOpen, selectionMenu]);
+
+  // #1 Extract TOC headings + #6 Inject Copy Buttons on Code Blocks & KaTeX LaTeX Copy
+  useEffect(() => {
+    if (!fullPreviewFile) {
+      setPreviewHeadings([]);
+      return undefined;
+    }
+    const timer = setTimeout(() => {
+      const root = previewBodyRef.current;
+      const scroller = previewScrollRef.current;
+      if (scroller) {
+        setPreviewCanScroll(scroller.scrollHeight > scroller.clientHeight + 120);
+      }
+      if (!root) {
+        setPreviewHeadings([]);
+        return;
+      }
+      // #1 Collect H1-H3 or DOCX headings
+      const hEls = Array.from(root.querySelectorAll('h1, h2, h3, [data-doc-heading="1"]'));
+      const list = hEls.map((el, i) => {
+        const tag = el.tagName.toLowerCase();
+        const level = tag === 'h1' ? 1 : tag === 'h2' ? 2 : tag === 'h3' ? 3 : 2;
+        el.dataset.tocIdx = String(i);
+        return { idx: i, text: (el.textContent || '').trim().slice(0, 48), level };
+      }).filter((h) => h.text);
+      setPreviewHeadings(list);
+      setActiveHeadingIdx(0);
+
+      // #6 Inject Copy button on <pre><code> blocks
+      const preEls = Array.from(root.querySelectorAll('pre'));
+      for (const pre of preEls) {
+        if (pre.querySelector('.moss-code-copy-btn')) continue;
+        pre.style.position = 'relative';
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'moss-code-copy-btn';
+        btn.textContent = '复制代码';
+        btn.style.cssText = 'position:absolute;top:8px;right:8px;padding:2px 8px;border-radius:8px;font-size:10px;font-weight:600;cursor:pointer;background:var(--desk-accent-soft);color:var(--desk-accent-strong);border:1px solid var(--desk-border);z-index:5;opacity:0.85;';
+        btn.onclick = (ev) => {
+          ev.stopPropagation();
+          const code = pre.querySelector('code')?.innerText || pre.innerText || '';
+          navigator.clipboard?.writeText(code);
+          btn.textContent = '已复制 ✓';
+          onNotify?.('📋 已复制代码块');
+          setTimeout(() => { btn.textContent = '复制代码'; }, 1400);
+        };
+        pre.appendChild(btn);
+      }
+
+      // #6 Make KaTeX formulas click-to-copy LaTeX source
+      const katexEls = Array.from(root.querySelectorAll('.katex'));
+      for (const kEl of katexEls) {
+        if (kEl.dataset.copyBound) continue;
+        const ann = kEl.querySelector('annotation[encoding="application/x-tex"]');
+        if (!ann?.textContent) continue;
+        kEl.dataset.copyBound = '1';
+        kEl.style.cursor = 'pointer';
+        kEl.title = '点击复制 LaTeX 公式源码';
+        kEl.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          navigator.clipboard?.writeText(ann.textContent.trim());
+          onNotify?.('📐 已复制 LaTeX 公式源码');
+        });
+      }
+    }, 60);
+    return () => clearTimeout(timer);
+  }, [fullPreviewFile?.id, fullPreviewMarkdownHtml, fullPreviewText, fullOfficePreview, fullRawTextMode]);
+
+  // #2 In-Preview Ctrl+F Keyword Highlight & Navigation
+  useEffect(() => {
+    const root = previewBodyRef.current;
+    if (!root) return undefined;
+    // Clear previous highlight marks
+    const prevMarks = Array.from(root.querySelectorAll('mark[data-moss-find="1"]'));
+    for (const m of prevMarks) {
+      const parent = m.parentNode;
+      if (parent) {
+        parent.replaceChild(document.createTextNode(m.textContent || ''), m);
+        parent.normalize();
+      }
+    }
+    const q = findOpen ? findQuery.trim() : '';
+    if (!q) {
+      setFindMatchesCount(0);
+      setFindActiveIdx(0);
+      return undefined;
+    }
+    const qLower = q.toLowerCase();
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+      acceptNode(node) {
+        if (!node.nodeValue || !node.nodeValue.toLowerCase().includes(qLower)) return NodeFilter.FILTER_SKIP;
+        const p = node.parentElement;
+        if (!p || p.closest('.katex, .moss-code-copy-btn, script, style')) return NodeFilter.FILTER_SKIP;
+        return NodeFilter.FILTER_ACCEPT;
+      },
+    });
+    const textNodes = [];
+    let cur;
+    while ((cur = walker.nextNode())) textNodes.push(cur);
+
+    const marks = [];
+    for (const tn of textNodes) {
+      const text = tn.nodeValue || '';
+      const lower = text.toLowerCase();
+      let start = 0;
+      let idx = lower.indexOf(qLower, start);
+      if (idx < 0) continue;
+      const frag = document.createDocumentFragment();
+      while (idx >= 0) {
+        if (idx > start) frag.appendChild(document.createTextNode(text.slice(start, idx)));
+        const mark = document.createElement('mark');
+        mark.dataset.mossFind = '1';
+        mark.textContent = text.slice(idx, idx + q.length);
+        mark.style.cssText = 'background:#fde047;color:#111827;border-radius:3px;padding:0 1px;';
+        frag.appendChild(mark);
+        marks.push(mark);
+        start = idx + q.length;
+        idx = lower.indexOf(qLower, start);
+      }
+      if (start < text.length) frag.appendChild(document.createTextNode(text.slice(start)));
+      tn.parentNode?.replaceChild(frag, tn);
+    }
+    setFindMatchesCount(marks.length);
+    setFindActiveIdx(0);
+    if (marks[0]) {
+      marks[0].style.background = '#f97316';
+      marks[0].style.color = '#ffffff';
+      marks[0].scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+    return undefined;
+  }, [findOpen, findQuery, fullPreviewFile?.id, fullPreviewMarkdownHtml, fullPreviewText, fullOfficePreview, fullRawTextMode]);
+
+  const jumpFindMatch = (delta) => {
+    const root = previewBodyRef.current;
+    if (!root) return;
+    const marks = Array.from(root.querySelectorAll('mark[data-moss-find="1"]'));
+    if (!marks.length) return;
+    const nextIdx = (findActiveIdx + delta + marks.length) % marks.length;
+    marks.forEach((m, i) => {
+      m.style.background = i === nextIdx ? '#f97316' : '#fde047';
+      m.style.color = i === nextIdx ? '#ffffff' : '#111827';
+    });
+    marks[nextIdx].scrollIntoView({ behavior: 'smooth', block: 'center' });
+    setFindActiveIdx(nextIdx);
+  };
+
+  const handlePreviewScroll = (e) => {
+    const el = e.currentTarget;
+    const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+    setPreviewCanScroll(maxScroll > 120);
+    setPreviewScrollPct(maxScroll > 0 ? Math.min(100, Math.round((el.scrollTop / maxScroll) * 100)) : 0);
+    if (previewHeadings.length > 0 && previewBodyRef.current) {
+      const topOffset = el.getBoundingClientRect().top + 80;
+      const hEls = previewBodyRef.current.querySelectorAll('[data-toc-idx]');
+      let curIdx = 0;
+      hEls.forEach((h) => {
+        if (h.getBoundingClientRect().top <= topOffset) {
+          curIdx = Number(h.dataset.tocIdx || 0);
+        }
+      });
+      setActiveHeadingIdx(curIdx);
+    }
+  };
+
+  const handlePreviewMouseUp = () => {
+    const sel = window.getSelection();
+    const txt = sel?.toString().trim() || '';
+    if (txt.length < 2 || !previewScrollRef.current) {
+      if (selectionMenu) setSelectionMenu(null);
+      return;
+    }
+    try {
+      const range = sel.getRangeAt(0);
+      const rect = range.getBoundingClientRect();
+      const boxRect = previewScrollRef.current.getBoundingClientRect();
+      setSelectionMenu({
+        text: txt.slice(0, 1200),
+        x: Math.max(12, Math.min(boxRect.width - 220, rect.left - boxRect.left)),
+        y: Math.max(8, rect.top - boxRect.top - 40),
+      });
+    } catch {
+      setSelectionMenu(null);
+    }
+  };
 
   const openFullPreview = (f) => {
     if (!f) return;
@@ -804,11 +1177,30 @@ export default function FileVaultView({
     setLbZoom(1);
     setLbRotate(0);
     setFullPreviewFile(f);
+    setOpenPreviewTabs((prev) => {
+      if (prev.some((x) => x.id === f.id)) return prev;
+      return [...prev.slice(-5), f];
+    });
   };
+
+  const closePreviewTab = (id) => {
+    setOpenPreviewTabs((prev) => {
+      const next = prev.filter((x) => x.id !== id);
+      if (fullPreviewFile?.id === id) {
+        const fallback = next[next.length - 1] || null;
+        setFullPreviewFile(fallback);
+        if (fallback) handleSelectFile(fallback);
+      }
+      return next;
+    });
+  };
+
+  const groupTree = useMemo(() => buildGroupTree(customGroups), [customGroups]);
+  const flatGroupNodes = useMemo(() => flattenGroupTree(groupTree), [groupTree]);
 
   const handleAddCustomGroup = async (e) => {
     e.preventDefault();
-    const g = newGroupName.trim().slice(0, 20);
+    const g = newGroupName.trim().replace(/\s*\/\s*/g, '-').slice(0, 24);
     if (!g) return;
     if (!customGroups.includes(g)) {
       await onSaveFileGroups?.([...customGroups, g]);
@@ -819,21 +1211,244 @@ export default function FileVaultView({
     onNotify?.(`📂 已新建自定义分组「${g}」`);
   };
 
+  const handleAddSubGroup = async (e, parentPath) => {
+    e.preventDefault();
+    if (!parentPath || getGroupDepth(parentPath) >= MAX_GROUP_DEPTH) {
+      onNotify?.(`最多支持嵌套 ${MAX_GROUP_DEPTH} 层分组`);
+      return;
+    }
+    const seg = newSubGroupName.trim().replace(/\s*\/\s*/g, '-').slice(0, 24);
+    if (!seg) return;
+    const fullPath = `${parentPath}${GROUP_SEP}${seg}`;
+    if (!customGroups.includes(fullPath)) {
+      await onSaveFileGroups?.([...customGroups, fullPath]);
+    }
+    setCollapsedGroups((prev) => ({ ...prev, [parentPath]: false }));
+    setUploadModule(fullPath);
+    setNewSubGroupName('');
+    setNewSubGroupParent(null);
+    onNotify?.(`📂 已新建子分组「${fullPath}」`);
+  };
+
+  const handleRenameCustomGroup = async (e, oldPath) => {
+    e.preventDefault();
+    const newSeg = renamingGroupDraft.trim().replace(/\s*\/\s*/g, '-').slice(0, 24);
+    setRenamingGroupPath(null);
+    setRenamingGroupDraft('');
+    if (!newSeg) return;
+    const parts = oldPath.split(GROUP_SEP).filter(Boolean);
+    const newPath = parts.length > 1 ? `${parts.slice(0, -1).join(GROUP_SEP)}${GROUP_SEP}${newSeg}` : newSeg;
+    if (newPath === oldPath) return;
+
+    const remap = (p) => {
+      if (p === oldPath) return newPath;
+      if (String(p || '').startsWith(`${oldPath}${GROUP_SEP}`)) {
+        return `${newPath}${String(p).slice(oldPath.length)}`;
+      }
+      return p;
+    };
+    const nextGroups = Array.from(new Set(customGroups.map(remap)));
+    await onSaveFileGroups?.(nextGroups);
+    const affected = files.filter((f) => isInGroupOrDescendant(f.module, oldPath));
+    for (const f of affected) {
+      await api.updateFile(f.id, { module: remap(f.module) });
+    }
+    if (affected.length > 0) onRefreshAll?.();
+    if (moduleFilter !== 'all' && isInGroupOrDescendant(moduleFilter, oldPath)) setModuleFilter(remap(moduleFilter));
+    if (isInGroupOrDescendant(uploadModule, oldPath)) setUploadModule(remap(uploadModule));
+    onNotify?.(`✏️ 已将分组重命名为「${newPath}」`);
+  };
+
   const handleDeleteCustomGroup = async (g) => {
-    const next = customGroups.filter((x) => x !== g);
+    if (!(await confirmDelete(`分组「${g}」`, '该分组及下级子分组将被移除，里面的文件本身会保留。'))) return;
+    const next = customGroups.filter((x) => !isInGroupOrDescendant(x, g));
     await onSaveFileGroups?.(next);
-    if (moduleFilter === g) setModuleFilter('all');
-    if (uploadModule === g) setUploadModule('未分组');
+    if (moduleFilter !== 'all' && isInGroupOrDescendant(moduleFilter, g)) setModuleFilter('all');
+    if (isInGroupOrDescendant(uploadModule, g)) setUploadModule('未分组');
+    if (newSubGroupParent && isInGroupOrDescendant(newSubGroupParent, g)) {
+      setNewSubGroupParent(null);
+      setNewSubGroupName('');
+    }
     onNotify?.(`已移除分组「${g}」（文件本身保留）`);
   };
 
   const moduleOptions = useMemo(() => {
-    const set = new Set(['未分组', ...customGroups]);
+    const set = new Set(['未分组', ...flatGroupNodes.map((n) => n.path)]);
     for (const f of files) {
       if (f.module && !set.has(f.module)) set.add(f.module);
     }
     return Array.from(set);
-  }, [customGroups, files]);
+  }, [flatGroupNodes, files]);
+
+  const toggleGroupCollapse = (path) => {
+    setCollapsedGroups((prev) => ({ ...prev, [path]: !prev[path] }));
+  };
+
+  const renderGroupNode = (node) => {
+    const isActive = moduleFilter === node.path;
+    const isDrop = dropGroupPath === node.path;
+    const hasChildren = node.children.length > 0;
+    const isCollapsed = Boolean(collapsedGroups[node.path]);
+    const canAddChild = node.depth < MAX_GROUP_DEPTH;
+    const isAddingHere = newSubGroupParent === node.path;
+    const cnt = files.filter((f) => isInGroupOrDescendant(f.module, node.path)).length;
+    const indentPx = node.depth === 1 ? 8 : node.depth === 2 ? 20 : 32;
+
+    return (
+      <div key={node.path} className="space-y-0.5">
+        <div
+          onDragOver={(e) => { e.preventDefault(); setDropGroupPath(node.path); }}
+          onDragLeave={() => setDropGroupPath(null)}
+          onDrop={(e) => { e.preventDefault(); handleDropFileOnGroup(node.path); }}
+          className="group w-full flex items-center gap-1 pr-1.5 py-1.5 rounded-xl transition relative"
+          style={{
+            paddingLeft: `${indentPx}px`,
+            ...(isDrop
+              ? { backgroundColor: 'var(--desk-accent)', color: 'var(--desk-accent-fg)', fontWeight: 600 }
+              : isActive
+                ? { backgroundColor: 'var(--desk-accent-soft)', color: 'var(--desk-accent-strong)', fontWeight: 600 }
+                : { color: 'var(--desk-text)' }),
+          }}
+        >
+          {node.depth > 1 && (
+            <span
+              className="absolute top-1.5 bottom-1.5 w-px opacity-40"
+              style={{ left: `${indentPx - 8}px`, backgroundColor: 'var(--desk-border-strong)' }}
+            />
+          )}
+          {hasChildren ? (
+            <button
+              type="button"
+              onClick={(e) => { e.stopPropagation(); toggleGroupCollapse(node.path); }}
+              className="p-0.5 rounded hover:bg-black/5 cursor-pointer shrink-0 opacity-75 hover:opacity-100"
+              title={isCollapsed ? '展开子分组' : '收起子分组'}
+            >
+              {isCollapsed ? <ChevronRight className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+            </button>
+          ) : (
+            <span className="w-4 shrink-0 flex items-center justify-center opacity-50">
+              <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: isActive ? 'var(--desk-accent-strong)' : 'var(--desk-muted)' }} />
+            </span>
+          )}
+          {renamingGroupPath === node.path ? (
+            <form
+              onSubmit={(e) => handleRenameCustomGroup(e, node.path)}
+              onClick={(e) => e.stopPropagation()}
+              className="flex-1 min-w-0 flex items-center gap-1"
+            >
+              <input
+                autoFocus
+                value={renamingGroupDraft}
+                onChange={(e) => setRenamingGroupDraft(e.target.value)}
+                onBlur={() => { setRenamingGroupPath(null); setRenamingGroupDraft(''); }}
+                onKeyDown={(e) => { if (e.key === 'Escape') { setRenamingGroupPath(null); setRenamingGroupDraft(''); } }}
+                className="flex-1 min-w-0 px-1.5 py-0.5 rounded border bg-transparent text-[11px] outline-none"
+                style={{ borderColor: 'var(--desk-accent)' }}
+              />
+            </form>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                if (isActive) {
+                  setModuleFilter('all');
+                } else {
+                  setModuleFilter(node.path);
+                  setUploadModule(node.path);
+                  if (navMode === 'trash') setNavMode('all');
+                }
+              }}
+              onDoubleClick={(e) => {
+                e.stopPropagation();
+                setRenamingGroupPath(node.path);
+                setRenamingGroupDraft(node.name);
+              }}
+              className="flex-1 min-w-0 flex items-center gap-1.5 text-left cursor-pointer"
+              title={`${node.path}（双击可重命名）`}
+            >
+              <span className="truncate text-[11px]">{node.name}</span>
+            </button>
+          )}
+          <span className="text-[10px] tabular-nums opacity-65 shrink-0">{cnt}</span>
+          {canAddChild && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setNewSubGroupParent(isAddingHere ? null : node.path);
+                setNewSubGroupName('');
+                setCollapsedGroups((prev) => ({ ...prev, [node.path]: false }));
+              }}
+              className="opacity-0 group-hover:opacity-100 p-0.5 rounded hover:bg-black/10 cursor-pointer shrink-0 transition-opacity"
+              style={{ color: isDrop ? 'var(--desk-accent-fg)' : 'var(--desk-accent-strong)' }}
+              title={`在「${node.name}」下新建子分组（第 ${node.depth + 1} 层）`}
+            >
+              <Plus className="w-3 h-3" />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setRenamingGroupPath(node.path);
+              setRenamingGroupDraft(node.name);
+            }}
+            className="opacity-0 group-hover:opacity-100 p-0.5 rounded hover:bg-black/10 cursor-pointer shrink-0 transition-opacity"
+            title="重命名分组"
+          >
+            <Edit3 className="w-2.5 h-2.5" />
+          </button>
+          <button
+            type="button"
+            onClick={(e) => { e.stopPropagation(); handleDeleteCustomGroup(node.path); }}
+            className="opacity-0 group-hover:opacity-100 p-0.5 rounded hover:text-red-500 cursor-pointer shrink-0 transition-opacity"
+            title={hasChildren ? '移除分组及其子分组（文件保留）' : '移除分组（文件保留）'}
+          >
+            <X className="w-3 h-3" />
+          </button>
+        </div>
+
+        {isAddingHere && (
+          <form
+            onSubmit={(e) => handleAddSubGroup(e, node.path)}
+            className="flex items-center gap-1 pr-1"
+            style={{ paddingLeft: `${indentPx + 12}px` }}
+          >
+            <input
+              autoFocus
+              value={newSubGroupName}
+              onChange={(e) => setNewSubGroupName(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Escape') { setNewSubGroupParent(null); setNewSubGroupName(''); } }}
+              placeholder={`第 ${node.depth + 1} 层子分组...`}
+              className="flex-1 min-w-0 px-2 py-1 rounded-lg border bg-transparent text-[11px] outline-none"
+              style={{ borderColor: 'var(--desk-accent)' }}
+            />
+            <button
+              type="submit"
+              className="px-1.5 py-1 rounded-lg text-[10px] font-semibold cursor-pointer shrink-0"
+              style={{ backgroundColor: 'var(--desk-accent)', color: 'var(--desk-accent-fg)' }}
+            >
+              加
+            </button>
+            <button
+              type="button"
+              onClick={() => { setNewSubGroupParent(null); setNewSubGroupName(''); }}
+              className="p-1 rounded-lg opacity-60 hover:opacity-100 cursor-pointer shrink-0"
+              title="取消"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          </form>
+        )}
+
+        {hasChildren && !isCollapsed && (
+          <div className="space-y-0.5">
+            {node.children.map((child) => renderGroupNode(child))}
+          </div>
+        )}
+      </div>
+    );
+  };
 
   return (
     <section className="flex-1 min-h-0 flex gap-3 overflow-hidden">
@@ -1004,56 +1619,48 @@ export default function FileVaultView({
           </button>
         </div>
 
-        {/* Custom Groups (#Custom) */}
-        <div className="pt-2 border-t space-y-1.5 shrink-0" style={{ borderColor: 'var(--desk-border)' }}>
-          <div className="flex items-center justify-between px-1">
+        {/* Custom Groups Tree (Full-Row, up to 3 levels nested) */}
+        <div className="pt-2 border-t flex flex-col gap-1.5 max-h-[46%] min-h-0 shrink-0" style={{ borderColor: 'var(--desk-border)' }}>
+          <div className="flex items-center justify-between px-1 shrink-0">
             <span className="font-semibold text-[11px]" style={{ color: 'var(--desk-muted)' }}>自定义分组</span>
             <button
               type="button"
-              onClick={() => setNewGroupOpen((v) => !v)}
+              onClick={() => { setNewGroupOpen((v) => !v); setNewSubGroupParent(null); }}
               className="p-0.5 rounded-lg hover:opacity-80 cursor-pointer"
               style={{ color: 'var(--desk-accent-strong)' }}
-              title="新建自定义分组"
+              title="新建一级分组（支持最多 3 层子分组）"
             >
               <Plus className="w-3.5 h-3.5" />
             </button>
           </div>
           {newGroupOpen && (
-            <form onSubmit={handleAddCustomGroup} className="flex items-center gap-1 px-1">
+            <form onSubmit={handleAddCustomGroup} className="flex items-center gap-1 px-1 shrink-0">
               <input
                 autoFocus
                 value={newGroupName}
                 onChange={(e) => setNewGroupName(e.target.value)}
-                placeholder="输入分组名..."
+                onKeyDown={(e) => { if (e.key === 'Escape') { setNewGroupOpen(false); setNewGroupName(''); } }}
+                placeholder="输入一级分组名..."
                 className="flex-1 min-w-0 px-2 py-1 rounded-lg border bg-transparent text-[11px] outline-none"
                 style={{ borderColor: 'var(--desk-border)' }}
               />
               <button type="submit" className="px-1.5 py-1 rounded-lg text-[10px] font-semibold cursor-pointer" style={{ backgroundColor: 'var(--desk-accent)', color: 'var(--desk-accent-fg)' }}>加</button>
             </form>
           )}
-          <div className="flex flex-wrap gap-1 px-1 max-h-20 overflow-y-auto desk-scrollbar">
+          <div className="flex-1 min-h-0 overflow-y-auto desk-scrollbar space-y-0.5 pr-0.5">
             <button
               type="button"
               onClick={() => setModuleFilter('all')}
-              className="px-2 py-0.5 rounded-lg text-[10px] border cursor-pointer"
-              style={moduleFilter === 'all' ? { backgroundColor: 'var(--desk-accent)', borderColor: 'var(--desk-accent)', color: 'var(--desk-accent-fg)', fontWeight: 600 } : { backgroundColor: 'var(--desk-card-soft)', borderColor: 'var(--desk-border)', color: 'var(--desk-muted)' }}
+              className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl cursor-pointer transition text-[11px]"
+              style={moduleFilter === 'all' ? { backgroundColor: 'var(--desk-accent)', color: 'var(--desk-accent-fg)', fontWeight: 600 } : { color: 'var(--desk-text)' }}
             >
-              全部分组
+              <span className="flex items-center gap-1.5 truncate">
+                <Folder className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">全部分组</span>
+              </span>
+              <span className="text-[10px] tabular-nums opacity-80">{files.length}</span>
             </button>
-            {customGroups.map((g) => (
-              <div
-                key={g}
-                className="group inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] border"
-                style={moduleFilter === g ? { backgroundColor: 'var(--desk-accent-soft)', borderColor: 'var(--desk-accent)', color: 'var(--desk-accent-strong)', fontWeight: 600 } : { backgroundColor: 'var(--desk-card-soft)', borderColor: 'var(--desk-border)' }}
-              >
-                <button type="button" onClick={() => setModuleFilter(moduleFilter === g ? 'all' : g)} className="cursor-pointer">
-                  {g}
-                </button>
-                <button type="button" onClick={() => handleDeleteCustomGroup(g)} className="opacity-0 group-hover:opacity-100 hover:text-red-500 cursor-pointer" title="移除分组">
-                  <X className="w-2.5 h-2.5" />
-                </button>
-              </div>
-            ))}
+            {groupTree.map((node) => renderGroupNode(node))}
           </div>
         </div>
 
@@ -1379,7 +1986,7 @@ export default function FileVaultView({
                 )}
                 {(noteEditMode === 'preview' || noteEditMode === 'split') && (
                   <div
-                    className={`h-full overflow-y-auto desk-scrollbar md-preview ${noteEditMode === 'preview' ? 'px-10 py-6 max-w-4xl mx-auto w-full' : 'p-5'}`}
+                    className={`h-full overflow-y-scroll doc-scrollbar md-preview ${noteEditMode === 'preview' ? 'px-10 py-6 max-w-4xl mx-auto w-full' : 'p-5'}`}
                     style={{ backgroundColor: 'var(--desk-card-soft)', color: 'var(--desk-text)' }}
                     onClick={(e) => {
                       const bookLink = e.target.closest?.('a[href^="mossdesk://book/"]');
@@ -1453,8 +2060,45 @@ export default function FileVaultView({
 
         {/* Center Pane Content: Inline Full-Pane Preview OR File List */}
         {fullPreviewFile ? (
-          <div className="flex-1 min-h-0 flex flex-col gap-2.5 overflow-hidden">
-            {/* Inline Preview Header */}
+          <div className="flex-1 min-h-0 flex flex-col gap-2 overflow-hidden">
+            {/* #7 Multi-File Preview Tab Bar */}
+            {openPreviewTabs.length > 1 && (
+              <div className="flex items-center gap-1 overflow-x-auto desk-scrollbar pb-0.5 shrink-0 text-[11px]">
+                {openPreviewTabs.map((tab) => {
+                  const active = tab.id === fullPreviewFile.id;
+                  return (
+                    <div
+                      key={tab.id}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border shrink-0 max-w-[180px] transition"
+                      style={
+                        active
+                          ? { backgroundColor: 'var(--desk-accent-soft)', borderColor: 'var(--desk-accent)', color: 'var(--desk-accent-strong)', fontWeight: 600 }
+                          : { backgroundColor: 'var(--desk-card-soft)', borderColor: 'var(--desk-border)', color: 'var(--desk-muted)' }
+                      }
+                    >
+                      <button
+                        type="button"
+                        onClick={() => openFullPreview(tab)}
+                        className="truncate cursor-pointer text-left"
+                        title={tab.original_name}
+                      >
+                        {tab.original_name}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => closePreviewTab(tab.id)}
+                        className="opacity-60 hover:opacity-100 hover:text-red-500 cursor-pointer shrink-0"
+                        title="关闭此标签页"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Inline Preview Header (#1 TOC, #2 Find, #4 Typography & Width) */}
             <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b shrink-0 text-xs" style={{ borderColor: 'var(--desk-border)' }}>
               <div className="flex items-center gap-2 min-w-0">
                 <button
@@ -1472,13 +2116,67 @@ export default function FileVaultView({
                 </span>
               </div>
 
-              <div className="flex items-center gap-1.5 shrink-0">
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                 {getFileKind(fullPreviewFile) === 'image' && (
                   <>
                     <button type="button" onClick={() => setLbZoom((z) => Math.min(4, z + 0.25))} className="p-1.5 rounded-xl border cursor-pointer" style={{ borderColor: 'var(--desk-border)' }} title="放大"><ZoomIn className="w-3.5 h-3.5" /></button>
                     <button type="button" onClick={() => setLbZoom((z) => Math.max(0.4, z - 0.25))} className="p-1.5 rounded-xl border cursor-pointer" style={{ borderColor: 'var(--desk-border)' }} title="缩小"><ZoomOut className="w-3.5 h-3.5" /></button>
                     <button type="button" onClick={() => setLbRotate((r) => (r + 90) % 360)} className="p-1.5 rounded-xl border cursor-pointer" style={{ borderColor: 'var(--desk-border)' }} title="旋转90°"><RotateCw className="w-3.5 h-3.5" /></button>
                   </>
+                )}
+                {(['text', 'code', 'office'].includes(getFileKind(fullPreviewFile))) && (
+                  <>
+                    <div className="inline-flex items-center rounded-xl border overflow-hidden text-[11px]" style={{ borderColor: 'var(--desk-border)', backgroundColor: 'var(--desk-card-soft)' }}>
+                      <button type="button" onClick={() => setPreviewFontSize((s) => Math.max(12, s - 1))} className="px-2 py-1 hover:bg-black/5 cursor-pointer" title="缩小字号">A-</button>
+                      <span className="px-1 text-[10px] tabular-nums opacity-70">{previewFontSize}</span>
+                      <button type="button" onClick={() => setPreviewFontSize((s) => Math.min(22, s + 1))} className="px-2 py-1 hover:bg-black/5 cursor-pointer" title="放大字号">A+</button>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setPreviewLineHeight((lh) => (lh === 1.5 ? 1.8 : lh === 1.8 ? 2.1 : 1.5))}
+                      className="px-2 py-1 rounded-xl border cursor-pointer text-[11px]"
+                      style={{ borderColor: 'var(--desk-border)', backgroundColor: 'var(--desk-card-soft)' }}
+                      title="切换行距（紧凑 / 舒适 / 宽松）"
+                    >
+                      行距 {previewLineHeight}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPreviewWide((w) => !w)}
+                      className="px-2 py-1 rounded-xl border cursor-pointer text-[11px]"
+                      style={previewWide ? { borderColor: 'var(--desk-accent)', backgroundColor: 'var(--desk-accent-soft)', color: 'var(--desk-accent-strong)' } : { borderColor: 'var(--desk-border)', backgroundColor: 'var(--desk-card-soft)' }}
+                      title="切换居中阅读 / 铺满宽屏"
+                    >
+                      {previewWide ? '居中' : '宽屏'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFindOpen((v) => {
+                          const next = !v;
+                          if (next) requestAnimationFrame(() => findInputRef.current?.focus());
+                          else setFindQuery('');
+                          return next;
+                        });
+                      }}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-xl border cursor-pointer text-[11px]"
+                      style={findOpen ? { borderColor: 'var(--desk-accent)', backgroundColor: 'var(--desk-accent-soft)', color: 'var(--desk-accent-strong)' } : { borderColor: 'var(--desk-border)', backgroundColor: 'var(--desk-card-soft)' }}
+                      title="页内查找关键词 (Ctrl+F)"
+                    >
+                      <Search className="w-3 h-3" /> 查找
+                    </button>
+                  </>
+                )}
+                {previewHeadings.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setPreviewTocOpen((v) => !v)}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-xl border cursor-pointer text-[11px]"
+                    style={previewTocOpen ? { borderColor: 'var(--desk-accent)', backgroundColor: 'var(--desk-accent-soft)', color: 'var(--desk-accent-strong)' } : { borderColor: 'var(--desk-border)', backgroundColor: 'var(--desk-card-soft)' }}
+                    title="显示/隐藏文档大纲目录"
+                  >
+                    <List className="w-3 h-3" /> 目录({previewHeadings.length})
+                  </button>
                 )}
                 {getFileKind(fullPreviewFile) === 'text' && (
                   <button
@@ -1529,8 +2227,125 @@ export default function FileVaultView({
               </div>
             </div>
 
-            {/* Inline Preview Body (Stays right inside the center box!) */}
-            <div className="flex-1 min-h-0 rounded-xl border overflow-hidden flex flex-col" style={{ backgroundColor: 'var(--desk-card-soft)', borderColor: 'var(--desk-border)' }}>
+            {/* Inline Preview Body (#1 TOC + #2 Find Bar + #3 Scroll Pill + #8 Selection Menu) */}
+            <div className="flex-1 min-h-0 rounded-xl border overflow-hidden flex relative" style={{ backgroundColor: 'var(--desk-card-soft)', borderColor: 'var(--desk-border)' }}>
+              {/* #2 Floating Ctrl+F Find Bar */}
+              {findOpen && (
+                <div
+                  className="absolute top-2.5 right-6 z-30 flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border shadow-xl text-xs"
+                  style={{ backgroundColor: 'var(--desk-card)', borderColor: 'var(--desk-accent)' }}
+                >
+                  <Search className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--desk-accent-strong)' }} />
+                  <input
+                    ref={findInputRef}
+                    value={findQuery}
+                    onChange={(e) => setFindQuery(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') { e.preventDefault(); jumpFindMatch(e.shiftKey ? -1 : 1); }
+                      if (e.key === 'Escape') { setFindOpen(false); setFindQuery(''); }
+                    }}
+                    placeholder="页内查找关键词..."
+                    className="w-36 bg-transparent outline-none text-xs"
+                  />
+                  <span className="text-[10px] tabular-nums px-1" style={{ color: 'var(--desk-muted)' }}>
+                    {findMatchesCount > 0 ? `${findActiveIdx + 1}/${findMatchesCount}` : '0/0'}
+                  </span>
+                  <button type="button" onClick={() => jumpFindMatch(-1)} className="px-1.5 py-0.5 rounded hover:bg-black/10 cursor-pointer" title="上一个">↑</button>
+                  <button type="button" onClick={() => jumpFindMatch(1)} className="px-1.5 py-0.5 rounded hover:bg-black/10 cursor-pointer" title="下一个">↓</button>
+                  <button type="button" onClick={() => { setFindOpen(false); setFindQuery(''); }} className="p-0.5 opacity-60 hover:opacity-100 cursor-pointer"><X className="w-3.5 h-3.5" /></button>
+                </div>
+              )}
+
+              {/* #8 Floating Text Selection Menu (Ask AI / Save to Note / Copy) */}
+              {selectionMenu && (
+                <div
+                  className="absolute z-30 flex items-center gap-1 px-2 py-1 rounded-xl border shadow-2xl text-[11px] font-medium"
+                  style={{
+                    left: `${selectionMenu.x}px`,
+                    top: `${selectionMenu.y}px`,
+                    backgroundColor: 'var(--desk-card)',
+                    borderColor: 'var(--desk-accent)',
+                  }}
+                >
+                  <button
+                    type="button"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      const snippet = selectionMenu.text;
+                      setSelectionMenu(null);
+                      setInspectorTab('chat');
+                      handleSendFileChat(`请结合文档上下文解释并总结以下选段：\n「${snippet}」`);
+                    }}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg cursor-pointer hover:opacity-90"
+                    style={{ backgroundColor: 'var(--desk-accent)', color: 'var(--desk-accent-fg)' }}
+                  >
+                    <Sparkles className="w-3 h-3" /> 问 AI
+                  </button>
+                  <button
+                    type="button"
+                    onMouseDown={async (e) => {
+                      e.preventDefault();
+                      const snippet = selectionMenu.text;
+                      setSelectionMenu(null);
+                      await onCreateNote?.({
+                        folder: '文档摘录',
+                        title: `摘录：${fullPreviewFile.original_name.replace(/\.[^.]+$/, '')}`,
+                        content: `> 来源：《${fullPreviewFile.original_name}》\n\n${snippet}\n`,
+                      });
+                      onRefreshAll?.();
+                      onNotify?.('📝 已将选中内容摘录至知识库「文档摘录」');
+                    }}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border cursor-pointer hover:opacity-85"
+                    style={{ borderColor: 'var(--desk-border)', backgroundColor: 'var(--desk-card-soft)' }}
+                  >
+                    <BookOpen className="w-3 h-3" /> 转笔记
+                  </button>
+                  <button
+                    type="button"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      navigator.clipboard?.writeText(selectionMenu.text);
+                      setSelectionMenu(null);
+                      onNotify?.('📋 已复制选中文字');
+                    }}
+                    className="px-2 py-0.5 rounded-lg border cursor-pointer hover:opacity-85"
+                    style={{ borderColor: 'var(--desk-border)', backgroundColor: 'var(--desk-card-soft)' }}
+                  >
+                    复制
+                  </button>
+                </div>
+              )}
+
+              {/* #3 Floating Scroll-to-Top / Bottom + Reading Progress % */}
+              {previewCanScroll && (
+                <div
+                  className="absolute bottom-3 right-6 z-20 inline-flex items-center gap-1 px-2 py-1 rounded-full border shadow-lg text-[11px] backdrop-blur-md"
+                  style={{ backgroundColor: 'color-mix(in srgb, var(--desk-card) 88%, transparent)', borderColor: 'var(--desk-border-strong)' }}
+                >
+                  <span className="px-1.5 font-semibold tabular-nums" style={{ color: 'var(--desk-accent-strong)' }}>
+                    {previewScrollPct}%
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => previewScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' })}
+                    className="px-1.5 py-0.5 rounded-full hover:bg-black/10 cursor-pointer font-medium"
+                    title="回到顶部"
+                  >
+                    ↑ 顶部
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => previewScrollRef.current?.scrollTo({ top: previewScrollRef.current.scrollHeight, behavior: 'smooth' })}
+                    className="px-1.5 py-0.5 rounded-full hover:bg-black/10 cursor-pointer font-medium"
+                    title="跳到底部"
+                  >
+                    ↓ 底部
+                  </button>
+                </div>
+              )}
+
+              {/* Main Preview Content Area */}
+              <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
               {(() => {
                 const kind = getFileKind(fullPreviewFile);
                 const contentUrl = `/api/files/${fullPreviewFile.id}/content`;
@@ -1597,10 +2412,14 @@ export default function FileVaultView({
                   if (fullOfficePreview?.error) return <div className="p-5 text-xs text-red-500">{fullOfficePreview.error}</div>;
                   if (fullOfficePreview?.kind === 'docx') {
                     return (
-                      <div className="flex-1 overflow-y-auto desk-scrollbar p-5">
-                        <div className="max-w-3xl mx-auto desk-card rounded-2xl p-6 space-y-2.5 text-sm leading-relaxed">
+                      <div ref={previewScrollRef} onScroll={handlePreviewScroll} onMouseUp={handlePreviewMouseUp} className="flex-1 overflow-y-scroll doc-scrollbar p-5">
+                        <div
+                          ref={previewBodyRef}
+                          className={`${previewWide ? 'max-w-none' : 'max-w-3xl'} mx-auto desk-card rounded-2xl p-6 space-y-2.5`}
+                          style={{ fontSize: `${previewFontSize}px`, lineHeight: previewLineHeight }}
+                        >
                           {fullOfficePreview.paragraphs.map((p, idx) => (
-                            <p key={idx} className={p.isHeading ? 'font-bold text-base pt-2' : ''}>{p.text}</p>
+                            <p key={idx} data-doc-heading={p.isHeading ? '1' : undefined} className={p.isHeading ? 'font-bold text-[1.15em] pt-2' : ''}>{p.text}</p>
                           ))}
                         </div>
                       </div>
@@ -1625,7 +2444,7 @@ export default function FileVaultView({
                             ))}
                           </div>
                         )}
-                        <div className="flex-1 overflow-auto desk-scrollbar p-2.5">
+                        <div className="flex-1 overflow-auto doc-scrollbar p-2.5">
                           <table className="w-full text-xs border-collapse" style={{ backgroundColor: 'var(--desk-card)' }}>
                             <tbody>
                               {(sheet?.rows || []).map((row, ri) => (
@@ -1645,25 +2464,30 @@ export default function FileVaultView({
                   }
                 }
                 if (kind === 'code') {
-                  let html = '';
-                  const src = fullPreviewFile.extracted_text || '';
-                  try {
-                    const ext = getExt(fullPreviewFile.original_name);
-                    html = hljs.getLanguage(ext) ? hljs.highlight(src, { language: ext }).value : hljs.highlightAuto(src).value;
-                  } catch { html = ''; }
+                  if (loadingTextIds[fullPreviewFile.id] && !fullPreviewText) {
+                    return <div className="flex-1 flex items-center justify-center text-xs" style={{ color: 'var(--desk-muted)' }}>正在加载完整代码...</div>;
+                  }
+                  const src = fullPreviewText;
                   return (
-                    <div className="flex-1 overflow-auto desk-scrollbar p-4">
-                      <pre className="desk-card rounded-2xl p-4 text-xs font-mono leading-relaxed m-0 overflow-x-auto">
-                        <code dangerouslySetInnerHTML={{ __html: html || src.replace(/</g, '&lt;') }} />
+                    <div ref={previewScrollRef} onScroll={handlePreviewScroll} onMouseUp={handlePreviewMouseUp} className="flex-1 overflow-auto doc-scrollbar p-4">
+                      <pre ref={previewBodyRef} className="desk-card rounded-2xl p-4 font-mono m-0 overflow-x-auto" style={{ fontSize: `${Math.max(11, previewFontSize - 1)}px`, lineHeight: previewLineHeight }}>
+                        <code dangerouslySetInnerHTML={{ __html: fullPreviewCodeHtml || src.replace(/</g, '&lt;') }} />
                       </pre>
                     </div>
                   );
                 }
-                if (kind === 'text' && !fullRawTextMode && looksLikeMarkdownOrLatex(fullPreviewFile.original_name, fullPreviewFile.extracted_text)) {
-                  const rendered = renderMarkdownWithLatex(fullPreviewFile.extracted_text || '').html;
+                if (kind === 'text' && !fullRawTextMode && fullPreviewMarkdownHtml) {
                   return (
-                    <div className="flex-1 overflow-y-auto desk-scrollbar p-5">
-                      <div className="max-w-3xl mx-auto desk-card rounded-2xl p-6 prose prose-sm max-w-none" dangerouslySetInnerHTML={{ __html: rendered }} />
+                    <div ref={previewScrollRef} onScroll={handlePreviewScroll} onMouseUp={handlePreviewMouseUp} className="flex-1 overflow-y-scroll doc-scrollbar p-5">
+                      {loadingTextIds[fullPreviewFile.id] && (
+                        <div className="max-w-3xl mx-auto mb-2 text-[11px] text-center" style={{ color: 'var(--desk-muted)' }}>正在加载完整正文...</div>
+                      )}
+                      <div
+                        ref={previewBodyRef}
+                        className={`${previewWide ? 'max-w-none' : 'max-w-3xl'} mx-auto desk-card rounded-2xl p-6 prose prose-sm max-w-none md-preview`}
+                        style={{ fontSize: `${previewFontSize}px`, lineHeight: previewLineHeight }}
+                        dangerouslySetInnerHTML={{ __html: fullPreviewMarkdownHtml }}
+                      />
                     </div>
                   );
                 }
@@ -1672,7 +2496,7 @@ export default function FileVaultView({
                   if (zipPreview?.error) return <div className="flex-1 flex items-center justify-center text-xs text-red-500">{zipPreview.error}</div>;
                   if (zipPreview?.entries) {
                     return (
-                      <div className="flex-1 overflow-y-auto desk-scrollbar p-4 space-y-2 text-xs">
+                      <div className="flex-1 overflow-y-scroll doc-scrollbar p-4 space-y-2 text-xs">
                         <div className="flex items-center justify-between px-3 py-2 rounded-xl border" style={{ backgroundColor: 'var(--desk-card)', borderColor: 'var(--desk-border)' }}>
                           <span className="font-semibold">📦 共 {zipPreview.totalFiles} 个文件 · {zipPreview.totalDirs} 个目录</span>
                           <span className="tabular-nums" style={{ color: 'var(--desk-muted)' }}>解压后约 {formatBytes(zipPreview.totalUncompressed)}</span>
@@ -1689,10 +2513,19 @@ export default function FileVaultView({
                     );
                   }
                 }
-                if (fullPreviewFile.extracted_text) {
+                if (fullPreviewText) {
                   return (
-                    <div className="flex-1 overflow-y-auto desk-scrollbar p-5">
-                      <pre className="max-w-3xl mx-auto desk-card rounded-2xl p-5 text-xs font-mono whitespace-pre-wrap leading-relaxed">{fullPreviewFile.extracted_text}</pre>
+                    <div ref={previewScrollRef} onScroll={handlePreviewScroll} onMouseUp={handlePreviewMouseUp} className="flex-1 overflow-y-scroll doc-scrollbar p-5">
+                      {loadingTextIds[fullPreviewFile.id] && (
+                        <div className="max-w-3xl mx-auto mb-2 text-[11px] text-center" style={{ color: 'var(--desk-muted)' }}>正在加载完整正文...</div>
+                      )}
+                      <pre
+                        ref={previewBodyRef}
+                        className={`${previewWide ? 'max-w-none' : 'max-w-3xl'} mx-auto desk-card rounded-2xl p-5 font-mono whitespace-pre-wrap`}
+                        style={{ fontSize: `${Math.max(11, previewFontSize - 1)}px`, lineHeight: previewLineHeight }}
+                      >
+                        {fullPreviewText}
+                      </pre>
                     </div>
                   );
                 }
@@ -1702,6 +2535,44 @@ export default function FileVaultView({
                   </div>
                 );
               })()}
+              </div>
+
+              {/* #1 Collapsible Document Outline TOC Sidebar */}
+              {previewTocOpen && previewHeadings.length > 0 && (
+                <div
+                  className="w-44 shrink-0 border-l p-2.5 overflow-y-auto desk-scrollbar space-y-1 text-[11px] hidden md:block"
+                  style={{ borderColor: 'var(--desk-border)', backgroundColor: 'var(--desk-card)' }}
+                >
+                  <div className="font-bold text-[10px] px-1.5 pb-1 border-b mb-1 flex items-center justify-between" style={{ borderColor: 'var(--desk-border)', color: 'var(--desk-muted)' }}>
+                    <span>📑 文档大纲</span>
+                    <span>{previewHeadings.length}</span>
+                  </div>
+                  {previewHeadings.map((h) => {
+                    const active = activeHeadingIdx === h.idx;
+                    return (
+                      <button
+                        key={h.idx}
+                        type="button"
+                        onClick={() => {
+                          const target = previewBodyRef.current?.querySelector(`[data-toc-idx="${h.idx}"]`);
+                          target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                          setActiveHeadingIdx(h.idx);
+                        }}
+                        className="w-full text-left py-1 pr-1.5 rounded-lg truncate cursor-pointer transition block"
+                        style={{
+                          paddingLeft: h.level === 1 ? '6px' : h.level === 2 ? '14px' : '22px',
+                          backgroundColor: active ? 'var(--desk-accent-soft)' : 'transparent',
+                          color: active ? 'var(--desk-accent-strong)' : 'var(--desk-text)',
+                          fontWeight: active || h.level === 1 ? 600 : 400,
+                        }}
+                        title={h.text}
+                      >
+                        {h.text}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
         ) : (
@@ -1892,9 +2763,29 @@ export default function FileVaultView({
         {/* File Grid / List (#5, #8) */}
         <div className="flex-1 min-h-0 overflow-y-auto desk-scrollbar pr-1">
           {displayedFiles.length === 0 ? (
-            <div className="h-full flex flex-col items-center justify-center text-center text-xs gap-2 py-12" style={{ color: 'var(--desk-muted)' }}>
+            <div className="h-full flex flex-col items-center justify-center text-center text-xs gap-2.5 py-12" style={{ color: 'var(--desk-muted)' }}>
               <Upload className="w-8 h-8 opacity-40" />
-              <div>{navMode === 'trash' ? '回收站空空如也' : '当前条件下暂无文件，可拖入任意 PDF / Office / 图片 / 代码 / 音视频'}</div>
+              <div>
+                {navMode === 'trash'
+                  ? '回收站空空如也'
+                  : moduleFilter !== 'all'
+                    ? `分组「${moduleFilter}」下暂无文件`
+                    : '当前条件下暂无文件，可拖入任意 PDF / Office / 图片 / 代码 / 音视频'}
+              </div>
+              {navMode !== 'trash' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (moduleFilter !== 'all') setUploadModule(moduleFilter);
+                    inputRef.current?.click();
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl font-semibold cursor-pointer hover:opacity-90"
+                  style={{ backgroundColor: 'var(--desk-accent)', color: 'var(--desk-accent-fg)' }}
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>{moduleFilter !== 'all' ? `上传文件到「${getGroupShortName(moduleFilter)}」` : '立即上传文件'}</span>
+                </button>
+              )}
             </div>
           ) : viewLayout === 'grid' ? (
             <div className="space-y-2.5">
@@ -1909,7 +2800,7 @@ export default function FileVaultView({
                     key={f.id}
                     draggable={navMode !== 'trash'}
                     onDragStart={() => setDragFileId(f.id)}
-                    onDragEnd={() => { setDragFileId(null); setDropFolderId(null); }}
+                    onDragEnd={() => { setDragFileId(null); setDropFolderId(null); setDropGroupPath(null); }}
                     onClick={() => (batchMode ? toggleSelectId(f.id) : handleSelectFile(f))}
                     onDoubleClick={() => { if (!batchMode) openFullPreview(f); }}
                     className="group rounded-2xl border overflow-hidden flex flex-col cursor-pointer transition"
@@ -2039,7 +2930,7 @@ export default function FileVaultView({
                     key={f.id}
                     draggable={navMode !== 'trash'}
                     onDragStart={() => setDragFileId(f.id)}
-                    onDragEnd={() => { setDragFileId(null); setDropFolderId(null); }}
+                    onDragEnd={() => { setDragFileId(null); setDropFolderId(null); setDropGroupPath(null); }}
                     onClick={() => (batchMode ? toggleSelectId(f.id) : handleSelectFile(f))}
                     className="flex items-center gap-2.5 px-3 py-2 rounded-xl border text-xs cursor-pointer transition"
                     style={{
@@ -2364,7 +3255,7 @@ export default function FileVaultView({
                       <button
                         type="button"
                         onClick={() => {
-                          navigator.clipboard?.writeText(selectedFile.extracted_text || '');
+                          navigator.clipboard?.writeText(selectedFullText);
                           setCodeCopied(true);
                           setTimeout(() => setCodeCopied(false), 1500);
                         }}
@@ -2374,17 +3265,17 @@ export default function FileVaultView({
                         {codeCopied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />} {codeCopied ? '已复制' : '复制代码'}
                       </button>
                     </div>
-                    <pre className="p-2.5 overflow-auto desk-scrollbar text-[11px] font-mono leading-relaxed m-0">
-                      <code dangerouslySetInnerHTML={{ __html: codeHighlightedHtml || (selectedFile.extracted_text || '').replace(/</g, '&lt;') }} />
+                    <pre className="p-2.5 overflow-auto doc-scrollbar text-[11px] font-mono leading-relaxed m-0">
+                      <code dangerouslySetInnerHTML={{ __html: codeHighlightedHtml || selectedFullText.replace(/</g, '&lt;') }} />
                     </pre>
                   </div>
                 );
               }
               if (kind === 'text' && markdownHtml) {
-                return <div className="p-3 overflow-y-auto desk-scrollbar max-h-56 prose prose-xs max-w-none" dangerouslySetInnerHTML={{ __html: markdownHtml }} />;
+                return <div className="p-3 overflow-y-scroll doc-scrollbar max-h-56 prose prose-xs max-w-none" dangerouslySetInnerHTML={{ __html: markdownHtml }} />;
               }
-              if (selectedFile.extracted_text) {
-                return <pre className="p-3 overflow-y-auto desk-scrollbar max-h-48 text-[11px] whitespace-pre-wrap font-mono">{selectedFile.extracted_text.slice(0, 4000)}</pre>;
+              if (selectedFullText) {
+                return <pre className="p-3 overflow-y-scroll doc-scrollbar max-h-48 text-[11px] whitespace-pre-wrap font-mono">{selectedFullText}</pre>;
               }
               return <div className="p-4 text-center text-[11px]" style={{ color: 'var(--desk-muted)' }}>支持点击下方用系统默认软件打开原文件</div>;
             })()}

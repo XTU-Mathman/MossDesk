@@ -289,7 +289,6 @@ export default function CourseAiSuitePanel({
             type="button"
             onClick={async () => {
               if (!aiMessages.length) return;
-              if (!window.confirm('确认清空本门课的历史 AI 对话记录？')) return;
               await api.clearCourseAiChat(courseMeta.id);
               setAiMessages([]);
               onNotifyBanner?.('已清空本课 AI 对话历史');

@@ -24,8 +24,58 @@ import {
 } from 'lucide-react';
 import { api } from '../api.js';
 import CoursePlayerModal from './CoursePlayerModal.jsx';
+import { confirmDelete } from '../utils/confirmDialog.js';
 
 const DEFAULT_COURSE_CATEGORIES = ['计算机与AI', '数学物理', '科研方法', '语言学习', '通识技能'];
+const CAT_SEP = ' / ';
+const MAX_CAT_DEPTH = 3;
+
+function getCatDepth(path = '') {
+  return String(path || '').split(CAT_SEP).filter(Boolean).length;
+}
+
+function getCatShortName(path = '') {
+  const parts = String(path || '').split(CAT_SEP).filter(Boolean);
+  return parts[parts.length - 1] || String(path || '');
+}
+
+function isInCatOrDescendant(courseCat = '', filterCat = '') {
+  if (!filterCat || filterCat === '全部') return true;
+  const cc = String(courseCat || '');
+  return cc === filterCat || cc.startsWith(`${filterCat}${CAT_SEP}`);
+}
+
+function buildCatTree(paths = []) {
+  const roots = [];
+  const map = new Map();
+  const ensure = (raw) => {
+    const parts = String(raw || '').split(CAT_SEP).filter(Boolean).slice(0, MAX_CAT_DEPTH);
+    if (!parts.length) return null;
+    const norm = parts.join(CAT_SEP);
+    if (map.has(norm)) return map.get(norm);
+    const node = { path: norm, name: parts[parts.length - 1], depth: parts.length, children: [] };
+    map.set(norm, node);
+    if (parts.length === 1) {
+      roots.push(node);
+    } else {
+      const parent = ensure(parts.slice(0, -1).join(CAT_SEP));
+      if (parent && !parent.children.some((c) => c.path === norm)) {
+        parent.children.push(node);
+      }
+    }
+    return node;
+  };
+  for (const p of paths) ensure(p);
+  return roots;
+}
+
+function flattenCatTree(nodes = [], out = []) {
+  for (const n of nodes) {
+    out.push(n);
+    if (n.children?.length) flattenCatTree(n.children, out);
+  }
+  return out;
+}
 
 const COURSE_GRADIENTS = {
   matcha: 'linear-gradient(135deg, #4b7339 0%, #2d4c25 100%)',
@@ -122,21 +172,74 @@ export default function CoursesView({
   const [customCategories, setCustomCategories] = useState(() => parseSavedCategories(savedCategories));
   const [catManagerOpen, setCatManagerOpen] = useState(false);
   const [newCatInput, setNewCatInput] = useState('');
+  const [newCatParent, setNewCatParent] = useState('');
+  const [ctxMenu, setCtxMenu] = useState(null); // { course, x, y }
+
+  useEffect(() => {
+    if (!ctxMenu) return undefined;
+    const close = () => setCtxMenu(null);
+    window.addEventListener('click', close);
+    window.addEventListener('scroll', close, true);
+    return () => {
+      window.removeEventListener('click', close);
+      window.removeEventListener('scroll', close, true);
+    };
+  }, [ctxMenu]);
+
+  const openCourseCtxMenu = (e, course) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const x = Math.min(e.clientX, window.innerWidth - 210);
+    const y = Math.min(e.clientY, window.innerHeight - 280);
+    setCtxMenu({ course, x: Math.max(8, x), y: Math.max(8, y) });
+  };
 
   useEffect(() => {
     setCustomCategories(parseSavedCategories(savedCategories));
   }, [savedCategories]);
 
-  const allCategories = useMemo(() => {
+  const catTree = useMemo(() => {
     const set = new Set(customCategories);
     for (const c of courses) {
       if (c.category && c.category.trim()) set.add(c.category.trim());
     }
-    return Array.from(set);
+    return buildCatTree(Array.from(set));
   }, [customCategories, courses]);
 
+  const flatCatNodes = useMemo(() => flattenCatTree(catTree), [catTree]);
+
+  const allCategories = useMemo(() => flatCatNodes.map((n) => n.path), [flatCatNodes]);
+
+  const customCatTree = useMemo(() => buildCatTree(customCategories), [customCategories]);
+  const flatCustomCatNodes = useMemo(() => flattenCatTree(customCatTree), [customCatTree]);
+
   const [statusFilter, setStatusFilter] = useState('all'); // 'all' | 'learning' | 'want' | 'finished'
-  const [categoryFilter, setCategoryFilter] = useState('全部');
+  const [categoryFilter, setCategoryFilter] = useState(() => {
+    try { return sessionStorage.getItem('mossdesk_courses_cat') || '全部'; } catch { return '全部'; }
+  });
+  const [dragCourseId, setDragCourseId] = useState(null);
+  const [dropCatPath, setDropCatPath] = useState('');
+
+  useEffect(() => {
+    try { sessionStorage.setItem('mossdesk_courses_cat', categoryFilter); } catch { /* ignore */ }
+  }, [categoryFilter]);
+
+  const handleDropCourseOnCat = async (catPath) => {
+    if (!dragCourseId || !catPath) return;
+    const cid = dragCourseId;
+    setDragCourseId(null);
+    setDropCatPath('');
+    await api.updateCourse(cid, { category: catPath });
+    await onRefreshAll?.();
+    onNotify?.(`📂 已将课程移至「${catPath}」`);
+  };
+
+  const recentCourses = useMemo(() => {
+    return [...courses]
+      .filter((c) => c.status === 'learning' || (c.last_watched_at || c.progress > 0))
+      .sort((a, b) => String(b.last_watched_at || b.updated_at || '').localeCompare(String(a.last_watched_at || a.updated_at || '')))
+      .slice(0, 2);
+  }, [courses]);
   const [displayMode, setDisplayMode] = useState('grid'); // 'grid' | 'list'
   const [query, setQuery] = useState('');
   const [uploading, setUploading] = useState(false);
@@ -223,7 +326,7 @@ export default function CoursesView({
     const kw = query.trim().toLowerCase();
     return courses.filter((c) => {
       if (statusFilter !== 'all' && c.status !== statusFilter) return false;
-      if (categoryFilter !== '全部' && c.category !== categoryFilter) return false;
+      if (categoryFilter !== '全部' && !isInCatOrDescendant(c.category, categoryFilter)) return false;
       if (kw && !c.title.toLowerCase().includes(kw) && !(c.instructor || '').toLowerCase().includes(kw) && !(c.platform || '').toLowerCase().includes(kw)) {
         return false;
       }
@@ -363,7 +466,6 @@ export default function CoursesView({
 
   const handleDeleteCourse = async (course, e) => {
     e?.stopPropagation();
-    if (!window.confirm(`确定要移除课程《${course.title}》吗？`)) return;
     await api.deleteCourse(course.id);
     await onRefreshAll?.();
     onNotify?.(`已移除课程《${course.title}》`);
@@ -552,54 +654,199 @@ export default function CoursesView({
             </div>
           </div>
 
-          {/* Custom Category Pills */}
-          <div className="flex items-center gap-1.5 overflow-x-auto desk-scrollbar pb-0.5 text-xs">
-            <span className="inline-flex items-center gap-1 text-[11px] shrink-0 mr-0.5" style={{ color: 'var(--desk-muted)' }}>
-              <Tag className="w-3 h-3" /> 方向:
-            </span>
-            {['全部', ...allCategories].map((cat) => {
-              const active = categoryFilter === cat;
-              return (
-                <button
-                  key={cat}
-                  type="button"
-                  onClick={() => setCategoryFilter(cat)}
-                  className="px-2.5 py-0.5 rounded-full border shrink-0 cursor-pointer transition"
-                  style={{
-                    borderColor: active ? 'var(--desk-accent)' : 'var(--desk-border)',
-                    backgroundColor: active ? 'var(--desk-accent-soft)' : 'transparent',
-                    color: active ? 'var(--desk-accent-strong)' : 'var(--desk-muted)',
-                    fontWeight: active ? 600 : 400,
-                  }}
-                >
-                  {cat}
-                </button>
-              );
-            })}
-            <button
-              type="button"
-              onClick={() => setCatManagerOpen(true)}
-              className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border border-dashed shrink-0 cursor-pointer"
-              style={{ borderColor: 'var(--desk-border-strong)', color: 'var(--desk-accent-strong)' }}
-            >
-              <SlidersHorizontal className="w-3 h-3" />
-              <span>管理分类</span>
-            </button>
-          </div>
+          {/* Hierarchical Category Navigation (Up to 3 levels) */}
+          {(() => {
+            const activeParts = categoryFilter === '全部' ? [] : categoryFilter.split(CAT_SEP).filter(Boolean);
+            const activeL1 = activeParts[0] || '';
+            const activeL2Path = activeParts.length >= 2 ? `${activeParts[0]}${CAT_SEP}${activeParts[1]}` : '';
+            const l1Node = catTree.find((n) => n.path === activeL1) || null;
+            const l2Node = l1Node?.children?.find((n) => n.path === activeL2Path) || null;
+            const canQuickAddChild = categoryFilter !== '全部' && getCatDepth(categoryFilter) < MAX_CAT_DEPTH;
+
+            return (
+              <div className="space-y-1.5 text-xs">
+                <div className="flex items-center gap-1.5 overflow-x-auto desk-scrollbar pb-0.5">
+                  <span className="inline-flex items-center gap-1 text-[11px] shrink-0 mr-0.5" style={{ color: 'var(--desk-muted)' }}>
+                    <Tag className="w-3 h-3" /> 方向:
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setCategoryFilter('全部')}
+                    className="px-2.5 py-0.5 rounded-full border shrink-0 cursor-pointer transition"
+                    style={{
+                      borderColor: categoryFilter === '全部' ? 'var(--desk-accent)' : 'var(--desk-border)',
+                      backgroundColor: categoryFilter === '全部' ? 'var(--desk-accent-soft)' : 'transparent',
+                      color: categoryFilter === '全部' ? 'var(--desk-accent-strong)' : 'var(--desk-muted)',
+                      fontWeight: categoryFilter === '全部' ? 600 : 400,
+                    }}
+                  >
+                    全部 ({courses.length})
+                  </button>
+                  {catTree.map((node) => {
+                    const active = activeL1 === node.path;
+                    const isDrop = dropCatPath === node.path;
+                    const cnt = courses.filter((c) => isInCatOrDescendant(c.category, node.path)).length;
+                    return (
+                      <button
+                        key={node.path}
+                        type="button"
+                        onDragOver={(e) => { if (dragCourseId) { e.preventDefault(); setDropCatPath(node.path); } }}
+                        onDragLeave={() => setDropCatPath('')}
+                        onDrop={(e) => { e.preventDefault(); handleDropCourseOnCat(node.path); }}
+                        onClick={() => setCategoryFilter(categoryFilter === node.path ? '全部' : node.path)}
+                        className="px-2.5 py-0.5 rounded-full border shrink-0 cursor-pointer transition inline-flex items-center gap-1"
+                        style={{
+                          borderColor: isDrop || active ? 'var(--desk-accent)' : 'var(--desk-border)',
+                          backgroundColor: isDrop ? 'var(--desk-accent)' : active ? 'var(--desk-accent-soft)' : 'transparent',
+                          color: isDrop ? 'var(--desk-accent-fg)' : active ? 'var(--desk-accent-strong)' : 'var(--desk-muted)',
+                          fontWeight: isDrop || active ? 600 : 400,
+                        }}
+                        title="点击筛选，或直接拖入课程改分类"
+                      >
+                        <span>{node.name}</span>
+                        {cnt > 0 && <span className="text-[10px] opacity-75 tabular-nums">{cnt}</span>}
+                        {node.children.length > 0 && <span className="text-[9px] opacity-60">▾</span>}
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    onClick={() => { setNewCatParent(''); setCatManagerOpen(true); }}
+                    className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border border-dashed shrink-0 cursor-pointer"
+                    style={{ borderColor: 'var(--desk-border-strong)', color: 'var(--desk-accent-strong)' }}
+                  >
+                    <SlidersHorizontal className="w-3 h-3" />
+                    <span>管理分类</span>
+                  </button>
+                </div>
+
+                {/* Level 2 Sub-Categories Strip */}
+                {l1Node && (l1Node.children.length > 0 || canQuickAddChild) && (
+                  <div className="flex items-center gap-1.5 overflow-x-auto desk-scrollbar pl-2 text-[11px]">
+                    <span className="shrink-0 opacity-60" style={{ color: 'var(--desk-muted)' }}>↳ {l1Node.name} 子分类:</span>
+                    {l1Node.children.map((sub) => {
+                      const active = activeL2Path === sub.path;
+                      const isDrop = dropCatPath === sub.path;
+                      const cnt = courses.filter((c) => isInCatOrDescendant(c.category, sub.path)).length;
+                      return (
+                        <button
+                          key={sub.path}
+                          type="button"
+                          onDragOver={(e) => { if (dragCourseId) { e.preventDefault(); setDropCatPath(sub.path); } }}
+                          onDragLeave={() => setDropCatPath('')}
+                          onDrop={(e) => { e.preventDefault(); handleDropCourseOnCat(sub.path); }}
+                          onClick={() => setCategoryFilter(categoryFilter === sub.path ? l1Node.path : sub.path)}
+                          className="px-2 py-0.5 rounded-lg border shrink-0 cursor-pointer transition inline-flex items-center gap-1"
+                          style={{
+                            borderColor: isDrop || active ? 'var(--desk-accent)' : 'var(--desk-border)',
+                            backgroundColor: isDrop ? 'var(--desk-accent)' : active ? 'var(--desk-accent-soft)' : 'var(--desk-card-soft)',
+                            color: isDrop ? 'var(--desk-accent-fg)' : active ? 'var(--desk-accent-strong)' : 'var(--desk-text)',
+                            fontWeight: isDrop || active ? 600 : 400,
+                          }}
+                        >
+                          <span>{sub.name}</span>
+                          {cnt > 0 && <span className="text-[10px] opacity-70 tabular-nums">{cnt}</span>}
+                          {sub.children.length > 0 && <span className="text-[9px] opacity-60">▾</span>}
+                        </button>
+                      );
+                    })}
+                    <button
+                      type="button"
+                      onClick={() => { setNewCatParent(l1Node.path); setCatManagerOpen(true); }}
+                      className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-lg border border-dashed shrink-0 cursor-pointer"
+                      style={{ borderColor: 'var(--desk-border-strong)', color: 'var(--desk-accent-strong)' }}
+                      title={`在「${l1Node.name}」下新建二级子分类`}
+                    >
+                      <Plus className="w-3 h-3" /> 新建子分类
+                    </button>
+                  </div>
+                )}
+
+                {/* Level 3 Sub-Categories Strip */}
+                {l2Node && (
+                  <div className="flex items-center gap-1.5 overflow-x-auto desk-scrollbar pl-6 text-[11px]">
+                    <span className="shrink-0 opacity-60" style={{ color: 'var(--desk-muted)' }}>↳ {l2Node.name} 细分类:</span>
+                    {l2Node.children.map((sub3) => {
+                      const active = categoryFilter === sub3.path;
+                      const isDrop = dropCatPath === sub3.path;
+                      const cnt = courses.filter((c) => isInCatOrDescendant(c.category, sub3.path)).length;
+                      return (
+                        <button
+                          key={sub3.path}
+                          type="button"
+                          onDragOver={(e) => { if (dragCourseId) { e.preventDefault(); setDropCatPath(sub3.path); } }}
+                          onDragLeave={() => setDropCatPath('')}
+                          onDrop={(e) => { e.preventDefault(); handleDropCourseOnCat(sub3.path); }}
+                          onClick={() => setCategoryFilter(active ? l2Node.path : sub3.path)}
+                          className="px-2 py-0.5 rounded-lg border shrink-0 cursor-pointer transition inline-flex items-center gap-1"
+                          style={{
+                            borderColor: isDrop || active ? 'var(--desk-accent)' : 'var(--desk-border)',
+                            backgroundColor: isDrop ? 'var(--desk-accent)' : active ? 'var(--desk-accent-soft)' : 'var(--desk-card-soft)',
+                            color: isDrop ? 'var(--desk-accent-fg)' : active ? 'var(--desk-accent-strong)' : 'var(--desk-text)',
+                            fontWeight: isDrop || active ? 600 : 400,
+                          }}
+                        >
+                          <span>{sub3.name}</span>
+                          {cnt > 0 && <span className="text-[10px] opacity-70 tabular-nums">{cnt}</span>}
+                        </button>
+                      );
+                    })}
+                    <button
+                      type="button"
+                      onClick={() => { setNewCatParent(l2Node.path); setCatManagerOpen(true); }}
+                      className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-lg border border-dashed shrink-0 cursor-pointer"
+                      style={{ borderColor: 'var(--desk-border-strong)', color: 'var(--desk-accent-strong)' }}
+                      title={`在「${l2Node.name}」下新建三级细分类`}
+                    >
+                      <Plus className="w-3 h-3" /> 新建细分类
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
         </div>
       </div>
+
+      {/* #16 Recent Watching Quick-Resume Strip */}
+      {recentCourses.length > 0 && (
+        <div className="desk-card rounded-2xl px-4 py-2.5 flex flex-wrap items-center gap-2.5 text-xs">
+          <span className="text-[11px] font-bold shrink-0 inline-flex items-center gap-1" style={{ color: 'var(--desk-accent-strong)' }}>
+            <Play className="w-3.5 h-3.5 fill-current" /> 继续上次学习
+          </span>
+          {recentCourses.map((rc) => (
+            <button
+              key={rc.id}
+              type="button"
+              onClick={() => setPlayingCourse(rc)}
+              className="inline-flex items-center gap-2 px-3 py-1 rounded-xl border cursor-pointer hover:opacity-90 transition max-w-[280px]"
+              style={{ backgroundColor: 'var(--desk-card-soft)', borderColor: 'var(--desk-border)' }}
+            >
+              <span className="font-semibold truncate">{rc.title}</span>
+              <span className="text-[10px] px-1.5 py-0.5 rounded-md tabular-nums shrink-0 font-semibold" style={{ backgroundColor: 'var(--desk-accent-soft)', color: 'var(--desk-accent-strong)' }}>
+                P{rc.current_episode || 1} · {rc.progress || 0}%
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Course Grid / List */}
       <div className="desk-card rounded-2xl p-5">
         {filteredCourses.length === 0 ? (
           <div className="py-16 text-center space-y-3 text-xs" style={{ color: 'var(--desk-muted)' }}>
             <div className="text-3xl">🎬</div>
-            <div className="text-sm font-semibold" style={{ color: 'var(--desk-text)' }}>还没有添加在线课程</div>
-            <div>点击右上角「接入网址 / B站课程」粘贴任意 B站 BV 链接，或直接把本地 MP4 课程视频拖到这里</div>
+            <div className="text-sm font-semibold" style={{ color: 'var(--desk-text)' }}>
+              {categoryFilter !== '全部' ? `「${categoryFilter}」下还没有课程` : '还没有添加在线课程'}
+            </div>
+            <div>点击下方按钮直接导入到{categoryFilter !== '全部' ? `「${categoryFilter}」` : '课程库'}，或拖入本地 MP4 视频</div>
             <div className="flex items-center justify-center gap-2 pt-2">
               <button
                 type="button"
-                onClick={() => setUrlModalOpen(true)}
+                onClick={() => {
+                  if (categoryFilter !== '全部') setUrlForm((f) => ({ ...f, category: categoryFilter }));
+                  setUrlModalOpen(true);
+                }}
                 className="px-4 py-1.5 rounded-xl font-semibold cursor-pointer"
                 style={{ backgroundColor: 'var(--desk-accent)', color: 'var(--desk-accent-fg)' }}
               >
@@ -620,7 +867,11 @@ export default function CoursesView({
             {filteredCourses.map((course) => (
               <div
                 key={course.id}
+                draggable
+                onDragStart={() => setDragCourseId(course.id)}
+                onDragEnd={() => { setDragCourseId(null); setDropCatPath(''); }}
                 onClick={() => setPlayingCourse(course)}
+                onContextMenu={(e) => openCourseCtxMenu(e, course)}
                 className="py-3 flex items-center gap-4 cursor-pointer hover:opacity-95"
                 style={{ borderColor: 'var(--desk-border)' }}
               >
@@ -700,7 +951,11 @@ export default function CoursesView({
             {filteredCourses.map((course) => (
               <div
                 key={course.id}
+                draggable
+                onDragStart={() => setDragCourseId(course.id)}
+                onDragEnd={() => { setDragCourseId(null); setDropCatPath(''); }}
                 onClick={() => setPlayingCourse(course)}
+                onContextMenu={(e) => openCourseCtxMenu(e, course)}
                 className="group rounded-2xl border overflow-hidden cursor-pointer transition-all duration-200 hover:-translate-y-1 flex flex-col"
                 style={{ backgroundColor: 'var(--desk-card-soft)', borderColor: 'var(--desk-border)' }}
               >
@@ -940,7 +1195,101 @@ export default function CoursesView({
         </div>
       )}
 
-      {/* Custom Course Category Manager Modal */}
+      {/* #15 Right-Click Context Menu for Course Cards */}
+      {ctxMenu && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="fixed z-[95] w-48 desk-card rounded-2xl p-1.5 shadow-2xl border text-xs space-y-0.5 view-enter"
+          style={{ left: `${ctxMenu.x}px`, top: `${ctxMenu.y}px`, borderColor: 'var(--desk-border-strong)' }}
+        >
+          <div className="px-2 py-1 text-[10px] font-bold truncate border-b mb-1" style={{ borderColor: 'var(--desk-border)', color: 'var(--desk-muted)' }}>
+            🎬 {ctxMenu.course.title}
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              const c = ctxMenu.course;
+              setCtxMenu(null);
+              setPlayingCourse(c);
+            }}
+            className="w-full text-left px-2.5 py-1.5 rounded-xl hover:bg-black/5 cursor-pointer flex items-center gap-2 font-medium"
+          >
+            <Play className="w-3.5 h-3.5" style={{ color: 'var(--desk-accent-strong)' }} />
+            <span>打开播放课程</span>
+          </button>
+          <button
+            type="button"
+            onClick={async () => {
+              const c = ctxMenu.course;
+              setCtxMenu(null);
+              await api.updateCourse(c.id, { is_pinned: c.is_pinned === 1 ? 0 : 1 });
+              await onRefreshAll?.();
+            }}
+            className="w-full text-left px-2.5 py-1.5 rounded-xl hover:bg-black/5 cursor-pointer flex items-center gap-2"
+          >
+            <Pin className="w-3.5 h-3.5" />
+            <span>{ctxMenu.course.is_pinned === 1 ? '取消置顶' : '置顶课程'}</span>
+          </button>
+          <div className="px-2 py-1 space-y-1">
+            <div className="text-[10px]" style={{ color: 'var(--desk-muted)' }}>快速改分类</div>
+            <select
+              value={ctxMenu.course.category || ''}
+              onChange={async (e) => {
+                const cat = e.target.value;
+                const c = ctxMenu.course;
+                setCtxMenu(null);
+                await api.updateCourse(c.id, { category: cat });
+                await onRefreshAll?.();
+                onNotify?.(`已将《${c.title}》移至「${cat}」`);
+              }}
+              className="w-full px-2 py-1 rounded-lg border text-[11px] outline-none cursor-pointer"
+              style={{ backgroundColor: 'var(--desk-card-soft)', borderColor: 'var(--desk-border)', color: 'var(--desk-text)' }}
+            >
+              {allCategories.map((c) => <option key={c} value={c}>{c}</option>)}
+            </select>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              const c = ctxMenu.course;
+              setCtxMenu(null);
+              setPlanCourse(c);
+            }}
+            className="w-full text-left px-2.5 py-1.5 rounded-xl hover:bg-black/5 cursor-pointer flex items-center gap-2"
+          >
+            <CalendarClock className="w-3.5 h-3.5" />
+            <span>倒排结课计划</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const c = ctxMenu.course;
+              setCtxMenu(null);
+              setEditingCourse({ ...c });
+            }}
+            className="w-full text-left px-2.5 py-1.5 rounded-xl hover:bg-black/5 cursor-pointer flex items-center gap-2"
+          >
+            <Pencil className="w-3.5 h-3.5" />
+            <span>编辑课程信息</span>
+          </button>
+          <div className="border-t my-1" style={{ borderColor: 'var(--desk-border)' }} />
+          <button
+            type="button"
+            onClick={(e) => {
+              const c = ctxMenu.course;
+              setCtxMenu(null);
+              handleDeleteCourse(c, e);
+            }}
+            className="w-full text-left px-2.5 py-1.5 rounded-xl hover:bg-red-500/10 cursor-pointer flex items-center gap-2 font-medium"
+            style={{ color: 'var(--desk-danger-text)' }}
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span>移除课程</span>
+          </button>
+        </div>
+      )}
+
+      {/* Custom Course Category Manager Modal (Supports up to 3 levels) */}
       {catManagerOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/45 backdrop-blur-[2px]"
@@ -948,45 +1297,116 @@ export default function CoursesView({
         >
           <div className="w-full max-w-md desk-card rounded-2xl overflow-hidden shadow-2xl text-xs">
             <div className="px-4 py-3 border-b flex items-center justify-between" style={{ backgroundColor: 'var(--desk-sidebar)', borderColor: 'var(--desk-border)' }}>
-              <span className="text-sm font-semibold">🏷️ 自定义课程方向分类</span>
+              <span className="text-sm font-semibold">🏷️ 课程方向分类管理（最多嵌套 3 层）</span>
               <button type="button" onClick={() => setCatManagerOpen(false)} className="cursor-pointer"><X className="w-4 h-4" /></button>
             </div>
             <div className="p-4 space-y-3">
               <form
                 onSubmit={async (e) => {
                   e.preventDefault();
-                  const val = newCatInput.trim();
-                  if (!val) return;
-                  if (!customCategories.includes(val)) {
-                    await persistCategories([...customCategories, val]);
+                  const seg = newCatInput.trim().replace(/\s*\/\s*/g, '-').slice(0, 24);
+                  if (!seg) return;
+                  if (newCatParent && getCatDepth(newCatParent) >= MAX_CAT_DEPTH) {
+                    onNotify?.(`最多支持嵌套 ${MAX_CAT_DEPTH} 层分类`);
+                    return;
+                  }
+                  const fullPath = newCatParent ? `${newCatParent}${CAT_SEP}${seg}` : seg;
+                  if (!customCategories.includes(fullPath)) {
+                    await persistCategories([...customCategories, fullPath]);
                   }
                   setNewCatInput('');
                 }}
-                className="flex gap-2"
+                className="space-y-2"
               >
-                <input
-                  type="text"
-                  value={newCatInput}
-                  onChange={(e) => setNewCatInput(e.target.value)}
-                  placeholder="输入新分类（如 考研数学 / 深度学习）"
-                  className="flex-1 px-3 py-1.5 rounded-xl border outline-none"
-                  style={{ backgroundColor: 'var(--desk-card-soft)', borderColor: 'var(--desk-border)', color: 'var(--desk-text)' }}
-                />
-                <button type="submit" className="px-3.5 py-1.5 rounded-xl font-semibold cursor-pointer" style={{ backgroundColor: 'var(--desk-accent)', color: 'var(--desk-accent-fg)' }}>
-                  添加
-                </button>
+                <div className="flex items-center gap-2">
+                  <select
+                    value={newCatParent}
+                    onChange={(e) => setNewCatParent(e.target.value)}
+                    className="w-full px-2.5 py-1.5 rounded-xl border outline-none"
+                    style={{ backgroundColor: 'var(--desk-card-soft)', borderColor: 'var(--desk-border)', color: 'var(--desk-text)' }}
+                    title="选择上级分类"
+                  >
+                    <option value="">作为一级主分类</option>
+                    {flatCustomCatNodes
+                      .filter((n) => n.depth < MAX_CAT_DEPTH)
+                      .map((n) => (
+                        <option key={n.path} value={n.path}>
+                          ↳ 归属：{n.path}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+                <div className="flex gap-2">
+                  <input
+                    autoFocus
+                    type="text"
+                    value={newCatInput}
+                    onChange={(e) => setNewCatInput(e.target.value)}
+                    placeholder={newCatParent ? `在「${getCatShortName(newCatParent)}」下新建子分类...` : '输入新分类（如 考研数学 / 深度学习）'}
+                    className="flex-1 px-3 py-1.5 rounded-xl border outline-none"
+                    style={{ backgroundColor: 'var(--desk-card-soft)', borderColor: 'var(--desk-border)', color: 'var(--desk-text)' }}
+                  />
+                  <button type="submit" className="px-3.5 py-1.5 rounded-xl font-semibold cursor-pointer" style={{ backgroundColor: 'var(--desk-accent)', color: 'var(--desk-accent-fg)' }}>
+                    添加
+                  </button>
+                </div>
               </form>
-              <div className="flex flex-wrap gap-1.5">
-                {customCategories.map((cat) => (
-                  <span key={cat} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border" style={{ backgroundColor: 'var(--desk-card-soft)', borderColor: 'var(--desk-border)' }}>
-                    <span>{cat}</span>
-                    {customCategories.length > 1 && (
-                      <button type="button" onClick={() => persistCategories(customCategories.filter((c) => c !== cat))} className="cursor-pointer opacity-60 hover:opacity-100">
-                        <X className="w-3 h-3" />
-                      </button>
-                    )}
-                  </span>
-                ))}
+
+              <div className="max-h-64 overflow-y-auto desk-scrollbar space-y-1 pr-0.5">
+                {flatCustomCatNodes.map((node) => {
+                  const cnt = courses.filter((c) => isInCatOrDescendant(c.category, node.path)).length;
+                  const indentPx = node.depth === 1 ? 10 : node.depth === 2 ? 26 : 42;
+                  return (
+                    <div
+                      key={node.path}
+                      className="group w-full flex items-center justify-between gap-2 pr-2 py-1.5 rounded-xl border transition"
+                      style={{
+                        paddingLeft: `${indentPx}px`,
+                        backgroundColor: newCatParent === node.path ? 'var(--desk-accent-soft)' : 'var(--desk-card-soft)',
+                        borderColor: newCatParent === node.path ? 'var(--desk-accent)' : 'var(--desk-border)',
+                      }}
+                    >
+                      <span className="truncate flex items-center gap-1.5 min-w-0">
+                        {node.depth > 1 && <span className="opacity-45 font-mono text-[10px]">└</span>}
+                        <span className="truncate font-medium">{node.name}</span>
+                        <span className="text-[10px] opacity-60 tabular-nums shrink-0">({cnt})</span>
+                      </span>
+                      <div className="flex items-center gap-1 shrink-0">
+                        {node.depth < MAX_CAT_DEPTH && (
+                          <button
+                            type="button"
+                            onClick={() => setNewCatParent(node.path)}
+                            className="p-0.5 rounded hover:bg-black/10 cursor-pointer"
+                            style={{ color: 'var(--desk-accent-strong)' }}
+                            title={`在「${node.name}」下新建第 ${node.depth + 1} 层子分类`}
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        {customCategories.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              if (!(await confirmDelete(`课程分类「${node.path}」`, '该分类及下级子分类将被移除，课程本身保留。'))) return;
+                              const next = customCategories.filter((c) => !isInCatOrDescendant(c, node.path));
+                              await persistCategories(next.length ? next : ['通识技能']);
+                              if (categoryFilter !== '全部' && isInCatOrDescendant(categoryFilter, node.path)) {
+                                setCategoryFilter('全部');
+                              }
+                              if (newCatParent && isInCatOrDescendant(newCatParent, node.path)) {
+                                setNewCatParent('');
+                              }
+                            }}
+                            className="p-0.5 rounded opacity-60 hover:opacity-100 hover:text-red-500 cursor-pointer"
+                            title="删除分类及下级子分类（课程保留）"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             </div>
             <div className="px-4 py-2.5 border-t flex justify-end" style={{ borderColor: 'var(--desk-border)' }}>

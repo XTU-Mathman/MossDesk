@@ -65,7 +65,7 @@ export async function parseOfficeFilePreview(absPath, originalName = '') {
   // CSV / TSV
   if (lower.endsWith('.csv') || lower.endsWith('.tsv')) {
     const raw = fs.readFileSync(absPath, 'utf8');
-    const rows = parseCsvRows(raw, 300);
+    const rows = parseCsvRows(raw, 5000);
     return {
       kind: 'spreadsheet',
       sheets: [{ name: originalName || 'Sheet1', rows }],
@@ -92,7 +92,7 @@ export async function parseOfficeFilePreview(absPath, originalName = '') {
       if (!line) continue;
       const isHeading = /<w:pStyle\s+w:val="(?:Heading|标题|Title)/i.test(pXml);
       paragraphs.push({ text: line, isHeading });
-      if (paragraphs.length >= 600) break;
+      if (paragraphs.length >= 10000) break;
     }
     return {
       kind: 'docx',
@@ -134,14 +134,14 @@ export async function parseOfficeFilePreview(absPath, originalName = '') {
     const sheetFiles = Object.keys(zip.files)
       .filter((k) => /^xl\/worksheets\/sheet\d+\.xml$/i.test(k))
       .sort((a, b) => Number(a.match(/\d+/)[0]) - Number(b.match(/\d+/)[0]))
-      .slice(0, 8);
+      .slice(0, 20);
 
     const sheets = [];
     for (let idx = 0; idx < sheetFiles.length; idx++) {
       const sheetXml = await zip.file(sheetFiles[idx]).async('string');
       const rows = [];
       const rowMatches = sheetXml.match(/<row[\s>][\s\S]*?<\/row>/g) || [];
-      for (const rXml of rowMatches.slice(0, 250)) {
+      for (const rXml of rowMatches.slice(0, 3000)) {
         const cells = [];
         const cRe = /<c\s+([^>]*)>([\s\S]*?)<\/c>/g;
         let cm;
@@ -162,7 +162,7 @@ export async function parseOfficeFilePreview(absPath, originalName = '') {
               val = cellType === 's' ? (sharedStrings[Number(vM[1])] ?? '') : decodeXmlEntities(vM[1]);
             }
           }
-          if (colIdx >= 0 && colIdx < 40) {
+          if (colIdx >= 0 && colIdx < 80) {
             while (cells.length <= colIdx) cells.push('');
             cells[colIdx] = val;
           }

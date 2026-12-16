@@ -25,6 +25,7 @@ import {
   PanelLeftOpen,
 } from 'lucide-react';
 import { formatBytes, getIsoWeekNumber } from '../constants.js';
+import { confirmDelete } from '../utils/confirmDialog.js';
 
 const WEEKDAYS_CN = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 
@@ -73,11 +74,44 @@ export default function Sidebar({
     });
   };
 
-  // Compact Pomodoro Focus Timer (Countdown + Countup)
+  // Compact Pomodoro Focus Timer (#21 Floating Capsule, #22 Soft Chime +5m, #25 Linked Task)
   const [pomoMode, setPomoMode] = useState('focus'); // 'focus' | 'break' | 'countup'
   const [pomoSec, setPomoSec] = useState(25 * 60);
   const [pomoElapsed, setPomoElapsed] = useState(0);
   const [pomoRunning, setPomoRunning] = useState(false);
+  const [pomoMuted, setPomoMuted] = useState(false);
+  const [pomoJustFinished, setPomoJustFinished] = useState(false);
+  const [pomoTaskId, setPomoTaskId] = useState('');
+  const [pomoFloatOpen, setPomoFloatOpen] = useState(false);
+  const [pomoFloatPos, setPomoFloatPos] = useState({ x: 24, y: 24 }); // offset from bottom-right
+
+  const playSoftChime = () => {
+    if (pomoMuted) return;
+    try {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const notes = [523.25, 659.25, 783.99];
+      notes.forEach((freq, i) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.value = freq;
+        const start = ctx.currentTime + i * 0.16;
+        gain.gain.setValueAtTime(0.001, start);
+        gain.gain.exponentialRampToValueAtTime(0.14, start + 0.04);
+        gain.gain.exponentialRampToValueAtTime(0.001, start + 0.55);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(start);
+        osc.stop(start + 0.6);
+      });
+      setTimeout(() => ctx.close?.(), 1400);
+    } catch { /* ignore */ }
+  };
+
+  const linkedPomoTask = React.useMemo(
+    () => todayTasks.find((t) => String(t.id) === String(pomoTaskId)) || null,
+    [todayTasks, pomoTaskId],
+  );
 
   useEffect(() => {
     if (!pomoRunning) return undefined;
@@ -90,23 +124,19 @@ export default function Sidebar({
           if (s <= 1) {
             setPomoRunning(false);
             if (pomoMode === 'focus') {
-              window.mossDesktop?.notify?.('🍅 专注完成！', '刚刚完成一个 25 分钟番茄，休息 5 分钟吧！');
+              setPomoJustFinished(true);
+              const taskLabel = linkedPomoTask?.title || '侧边栏快速专注';
+              const tagLabel = linkedPomoTask?.module || '专注';
+              window.mossDesktop?.notify?.('🍅 专注完成！', `刚刚完成「${taskLabel}」25 分钟专注，可一键延续 5 分钟或休息！`);
               onLogSidebarFocus?.({
-                title: '侧边栏快速专注',
-                tag: '专注',
+                title: taskLabel,
+                tag: tagLabel,
                 mode: 'pomodoro',
-                duration_min: 25,
+                duration_min: Math.max(1, Math.round((pomoElapsed + 1) / 60)),
                 status: 'done',
               });
             }
-            try {
-              const ctx = new (window.AudioContext || window.webkitAudioContext)();
-              const osc = ctx.createOscillator();
-              osc.frequency.value = 528;
-              osc.connect(ctx.destination);
-              osc.start();
-              setTimeout(() => { osc.stop(); ctx.close?.(); }, 350);
-            } catch { /* ignore */ }
+            playSoftChime();
             return pomoMode === 'focus' ? 5 * 60 : 25 * 60;
           }
           return s - 1;
@@ -114,10 +144,19 @@ export default function Sidebar({
       }
     }, 1000);
     return () => clearInterval(iv);
-  }, [pomoRunning, pomoMode]);
+  }, [pomoRunning, pomoMode, pomoMuted, linkedPomoTask?.id]);
+
+  const extendPomo5Min = () => {
+    setPomoJustFinished(false);
+    setPomoMode('focus');
+    setPomoSec(5 * 60);
+    setPomoElapsed(0);
+    setPomoRunning(true);
+  };
 
   const switchPomo = (nextMode) => {
     setPomoRunning(false);
+    setPomoJustFinished(false);
     setPomoMode(nextMode);
     setPomoElapsed(0);
     setPomoSec(nextMode === 'focus' ? 25 * 60 : nextMode === 'break' ? 5 * 60 : 0);
@@ -165,11 +204,22 @@ export default function Sidebar({
   const deadlines = React.useMemo(() => {
     try {
       const arr = JSON.parse(deadlinesJson || '[]');
-      return Array.isArray(arr) ? [...arr].sort((a, b) => String(a.date).localeCompare(String(b.date))) : [];
+      return Array.isArray(arr)
+        ? [...arr].sort((a, b) => {
+            const pDiff = (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0);
+            if (pDiff !== 0) return pDiff;
+            return String(a.date).localeCompare(String(b.date));
+          })
+        : [];
     } catch {
       return [];
     }
   }, [deadlinesJson]);
+
+  const handleTogglePinDeadline = async (id) => {
+    const next = deadlines.map((d) => (d.id === id ? { ...d, pinned: !d.pinned } : d));
+    await onSaveDeadlines?.(JSON.stringify(next));
+  };
 
   const getDaysLeft = (dateStr) => {
     if (!dateStr) return null;
@@ -189,6 +239,8 @@ export default function Sidebar({
   };
 
   const handleRemoveDeadline = async (id) => {
+    const target = deadlines.find((d) => d.id === id);
+    if (!(await confirmDelete(target?.title || '此截止日期'))) return;
     const next = deadlines.filter((d) => d.id !== id);
     await onSaveDeadlines?.(JSON.stringify(next));
   };
@@ -522,8 +574,8 @@ export default function Sidebar({
                     onClick={() => {
                       const mins = Math.max(1, Math.round(pomoElapsed / 60));
                       onLogSidebarFocus?.({
-                        title: pomoMode === 'countup' ? '侧边栏正计时专注' : '侧边栏快速专注',
-                        tag: '专注',
+                        title: linkedPomoTask?.title || (pomoMode === 'countup' ? '侧边栏正计时专注' : '侧边栏快速专注'),
+                        tag: linkedPomoTask?.module || '专注',
                         mode: pomoMode,
                         duration_min: mins,
                         status: 'done',
@@ -539,6 +591,64 @@ export default function Sidebar({
                 )}
               </div>
             </div>
+
+            {/* #25 Link Pomodoro to Current Task + #21 Floating Capsule + #22 Chime Mute */}
+            <div className="flex items-center gap-1 pt-0.5 text-[10px]">
+              <select
+                value={pomoTaskId}
+                onChange={(e) => setPomoTaskId(e.target.value)}
+                className="flex-1 min-w-0 px-1.5 py-0.5 rounded-lg border outline-none cursor-pointer truncate"
+                style={{ backgroundColor: 'var(--desk-card)', borderColor: 'var(--desk-border)', color: 'var(--desk-text)' }}
+                title="关联当前任务（结束后自动记入该任务统计）"
+              >
+                <option value="">🎯 关联任务（可选）</option>
+                {todayTasks.filter((t) => !t.done).map((t) => (
+                  <option key={t.id} value={t.id}>{t.title}</option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={() => setPomoMuted((m) => !m)}
+                className="px-1.5 py-0.5 rounded-lg border cursor-pointer shrink-0"
+                style={{ borderColor: 'var(--desk-border)', backgroundColor: 'var(--desk-card)', color: 'var(--desk-muted)' }}
+                title={pomoMuted ? '提示音已静音（点击开启）' : '结束柔和提示音（点击静音）'}
+              >
+                {pomoMuted ? '🔇' : '🔔'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setPomoFloatOpen((v) => !v)}
+                className="px-1.5 py-0.5 rounded-lg border cursor-pointer shrink-0 font-medium"
+                style={pomoFloatOpen ? { borderColor: 'var(--desk-accent)', backgroundColor: 'var(--desk-accent-soft)', color: 'var(--desk-accent-strong)' } : { borderColor: 'var(--desk-border)', backgroundColor: 'var(--desk-card)', color: 'var(--desk-muted)' }}
+                title="开启/关闭桌面迷你悬浮计时胶囊"
+              >
+                悬浮
+              </button>
+            </div>
+
+            {/* #22 One-Click +5m Extend Banner when Focus Finishes */}
+            {pomoJustFinished && (
+              <div className="flex items-center justify-between gap-1 px-2 py-1 rounded-xl border text-[10px]" style={{ backgroundColor: 'var(--desk-accent-soft)', borderColor: 'var(--desk-accent)' }}>
+                <span className="font-semibold" style={{ color: 'var(--desk-accent-strong)' }}>🎉 专注完成！</span>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={extendPomo5Min}
+                    className="px-2 py-0.5 rounded-lg font-bold cursor-pointer"
+                    style={{ backgroundColor: 'var(--desk-accent)', color: 'var(--desk-accent-fg)' }}
+                  >
+                    +5分钟继续
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPomoJustFinished(false)}
+                    className="px-1.5 py-0.5 rounded-lg opacity-70 hover:opacity-100 cursor-pointer"
+                  >
+                    休息
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Quick Add Task Card (Swapped with Overview's Today Tasks) */}
@@ -724,15 +834,37 @@ export default function Sidebar({
                   >
                     <div className="min-w-0 flex-1">
                       <div className="font-semibold truncate text-[11px] flex items-center gap-1.5">
+                        {d.pinned && <span className="text-[10px] shrink-0" title="已置顶">📌</span>}
                         {critical && <span className="w-1.5 h-1.5 rounded-full bg-red-500 pulse-dot shrink-0" />}
                         <span className="truncate">{d.title}</span>
                       </div>
-                      <div className="text-[10px] tabular-nums" style={{ color: 'var(--desk-muted)' }}>{d.date}</div>
+                      <div className="text-[10px] tabular-nums flex items-center gap-1.5" style={{ color: 'var(--desk-muted)' }}>
+                        <span>{d.date}</span>
+                        {(critical || warning) && left !== null && left >= 0 && (
+                          <span className="flex-1 h-1 rounded-full overflow-hidden max-w-[48px]" style={{ backgroundColor: 'var(--desk-border)' }}>
+                            <span
+                              className="block h-full rounded-full"
+                              style={{
+                                width: `${Math.max(15, Math.min(100, ((8 - Math.min(7, left)) / 7) * 100))}%`,
+                                backgroundColor: critical ? '#dc2626' : '#f59e0b',
+                              }}
+                            />
+                          </span>
+                        )}
+                      </div>
                     </div>
                     <div className="flex items-center gap-1 shrink-0">
                       <span className="px-1.5 py-0.5 rounded-lg text-[10px] font-bold tabular-nums" style={badgeStyle}>
                         {left === 0 ? '今天截止' : left > 0 ? `剩 ${left} 天` : `已过 ${Math.abs(left)} 天`}
                       </span>
+                      <button
+                        type="button"
+                        onClick={() => handleTogglePinDeadline(d.id)}
+                        className={`p-0.5 rounded cursor-pointer transition text-[10px] ${d.pinned ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`}
+                        title={d.pinned ? '取消置顶' : '置顶'}
+                      >
+                        📌
+                      </button>
                       <button
                         type="button"
                         onClick={() => handleRemoveDeadline(d.id)}
@@ -749,6 +881,78 @@ export default function Sidebar({
           )}
         </div>
       </aside>
+
+      {/* #21 Draggable Translucent Floating Pomodoro Capsule */}
+      {pomoFloatOpen && (
+        <div
+          className="fixed z-[92] flex items-center gap-2 px-3 py-2 rounded-full border shadow-2xl backdrop-blur-xl text-xs select-none"
+          style={{
+            right: `${pomoFloatPos.x}px`,
+            bottom: `${pomoFloatPos.y}px`,
+            backgroundColor: 'color-mix(in srgb, var(--desk-card) 88%, transparent)',
+            borderColor: 'var(--desk-accent)',
+          }}
+        >
+          <span
+            onMouseDown={(e) => {
+              e.preventDefault();
+              const startX = e.clientX;
+              const startY = e.clientY;
+              const orig = { ...pomoFloatPos };
+              const onMove = (ev) => {
+                setPomoFloatPos({
+                  x: Math.max(8, Math.min(window.innerWidth - 220, orig.x - (ev.clientX - startX))),
+                  y: Math.max(8, Math.min(window.innerHeight - 64, orig.y - (ev.clientY - startY))),
+                });
+              };
+              const onUp = () => {
+                window.removeEventListener('mousemove', onMove);
+                window.removeEventListener('mouseup', onUp);
+              };
+              window.addEventListener('mousemove', onMove);
+              window.addEventListener('mouseup', onUp);
+            }}
+            className="cursor-grab active:cursor-grabbing text-sm"
+            title="按住拖动悬浮胶囊"
+          >
+            🍅
+          </span>
+          <span className="font-mono font-bold text-sm tabular-nums" style={{ color: pomoRunning ? 'var(--desk-accent-strong)' : 'var(--desk-text)' }}>
+            {pomoMM}:{pomoSS}
+          </span>
+          {linkedPomoTask && (
+            <span className="text-[10px] max-w-[90px] truncate opacity-75" title={linkedPomoTask.title}>
+              {linkedPomoTask.title}
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={() => setPomoRunning((v) => !v)}
+            className="p-1 rounded-full cursor-pointer"
+            style={{ backgroundColor: 'var(--desk-accent)', color: 'var(--desk-accent-fg)' }}
+            title={pomoRunning ? '暂停' : '开始'}
+          >
+            {pomoRunning ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3 fill-current" />}
+          </button>
+          <button
+            type="button"
+            onClick={extendPomo5Min}
+            className="px-1.5 py-0.5 rounded-full text-[10px] font-semibold cursor-pointer border"
+            style={{ borderColor: 'var(--desk-border)', backgroundColor: 'var(--desk-card-soft)' }}
+            title="延续 5 分钟专注"
+          >
+            +5m
+          </button>
+          <button
+            type="button"
+            onClick={() => setPomoFloatOpen(false)}
+            className="opacity-60 hover:opacity-100 cursor-pointer text-xs px-0.5"
+            title="收起悬浮窗"
+          >
+            ✕
+          </button>
+        </div>
+      )}
     </div>
   );
 }

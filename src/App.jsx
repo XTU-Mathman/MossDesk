@@ -15,6 +15,8 @@ import QuickTranslateCard from './components/QuickTranslateCard.jsx';
 import WeeklyStudyChartCard from './components/WeeklyStudyChartCard.jsx';
 import AiReviewCard from './components/AiReviewCard.jsx';
 import ErrorBoundary from './components/ErrorBoundary.jsx';
+import ConfirmModal from './components/ConfirmModal.jsx';
+import ShortcutsModal from './components/ShortcutsModal.jsx';
 import { WALLPAPER_PRESETS } from './components/SettingsModal.jsx';
 
 // #8 Route-level React.lazy code splitting + background idle preloading for 0ms tab switch
@@ -62,6 +64,7 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState('ai');
   const [searchOpen, setSearchOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
 
   const [uploading, setUploading] = useState(false);
   const [backingUp, setBackingUp] = useState(false);
@@ -137,7 +140,17 @@ export default function App() {
     return () => { document.documentElement.style.fontSize = ''; };
   }, [data?.settings?.ui_scale]);
 
+  // Silently swallow user-cancelled confirmation dialogs
+  useEffect(() => {
+    const onUnhandled = (e) => {
+      if (e.reason?.isCancelled) e.preventDefault();
+    };
+    window.addEventListener('unhandledrejection', onUnhandled);
+    return () => window.removeEventListener('unhandledrejection', onUnhandled);
+  }, []);
+
   const showToast = useCallback((msg, optsOrFlag) => {
+    if (!msg || msg === '已取消删除') return;
     const onUndo = optsOrFlag && typeof optsOrFlag === 'object' ? optsOrFlag.onUndo : null;
     setToast({ text: msg, onUndo });
     clearTimeout(window.__mossToastTimer);
@@ -174,8 +187,15 @@ export default function App() {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setSearchOpen(true);
+      } else if (e.key === '?' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const tag = document.activeElement?.tagName;
+        if (tag !== 'INPUT' && tag !== 'TEXTAREA' && !document.activeElement?.isContentEditable) {
+          e.preventDefault();
+          setShortcutsOpen((v) => !v);
+        }
       } else if (e.key === 'Escape') {
         setSearchOpen(false);
+        setShortcutsOpen(false);
         setAiDrawerOpen(false);
         setSettingsOpen(false);
         setPreviewFile(null);
@@ -1301,6 +1321,8 @@ export default function App() {
           <div className="toast-bar absolute left-0 right-0 bottom-0 h-[2px]" style={{ backgroundColor: 'var(--desk-accent)' }} />
         </div>
       )}
+      <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+      <ConfirmModal />
       </div>
     </div>
   );

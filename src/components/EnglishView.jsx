@@ -227,6 +227,31 @@ export default function EnglishView({
     }
   };
 
+  // #24 Instant Selection / Double-Click Word Lookup Popover (Reading / Listening / Past Papers)
+  const [wordLookup, setWordLookup] = useState(null); // { word, x, y, loading, entry, added }
+
+  const handleEnglishMouseUp = async (e) => {
+    if (subTab === 'vocab') return;
+    if (e.target.closest?.('input, textarea, button, select, [data-word-popover="1"]')) return;
+    const raw = window.getSelection?.()?.toString().trim() || '';
+    if (!/^[a-zA-Z][a-zA-Z'-]{1,28}$/.test(raw)) {
+      if (wordLookup) setWordLookup(null);
+      return;
+    }
+    const word = raw.toLowerCase();
+    const x = Math.max(12, Math.min(window.innerWidth - 290, e.clientX + 8));
+    const y = Math.max(12, Math.min(window.innerHeight - 190, e.clientY + 14));
+    setWordLookup({ word, x, y, loading: true, entry: null, added: false });
+    try {
+      const res = await api.searchEnglishVocab({ exam: 'ALL', q: word, limit: 5 });
+      const items = res?.items || res?.vocab || [];
+      const exact = items.find((v) => String(v.word || '').toLowerCase() === word) || items[0] || null;
+      setWordLookup((prev) => (prev && prev.word === word ? { ...prev, loading: false, entry: exact } : prev));
+    } catch {
+      setWordLookup((prev) => (prev && prev.word === word ? { ...prev, loading: false } : prev));
+    }
+  };
+
   if (loading || !dash) {
     return (
       <div className="desk-card rounded-2xl p-12 text-center text-sm" style={{ color: 'var(--desk-muted)' }}>
@@ -236,7 +261,7 @@ export default function EnglishView({
   }
 
   return (
-    <section className="space-y-4">
+    <section className="space-y-4" onMouseUp={handleEnglishMouseUp}>
       {/* Top Exam Prep Cockpit */}
       <div className="desk-card rounded-2xl p-4 sm:p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1072,6 +1097,98 @@ export default function EnglishView({
               <button type="submit" className="px-4 py-1.5 rounded-xl font-semibold cursor-pointer" style={{ backgroundColor: 'var(--desk-accent)', color: 'var(--desk-accent-fg)' }}>保存到词库</button>
             </div>
           </form>
+        </div>
+      )}
+      {/* #24 Floating Instant Dictionary & Add-to-Vocab Popover */}
+      {wordLookup && (
+        <div
+          data-word-popover="1"
+          className="fixed z-[95] w-68 desk-card rounded-2xl p-3 shadow-2xl border text-xs space-y-2 view-enter"
+          style={{ left: `${wordLookup.x}px`, top: `${wordLookup.y}px`, borderColor: 'var(--desk-accent)' }}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className="font-bold text-sm truncate">{wordLookup.entry?.word || wordLookup.word}</span>
+              {wordLookup.entry?.phonetic && (
+                <span className="text-[11px] font-mono opacity-75 truncate">{wordLookup.entry.phonetic}</span>
+              )}
+            </div>
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  try {
+                    const a = new Audio(api.getEnglishAudioUrl(wordLookup.word, accent));
+                    a.play().catch(() => {});
+                  } catch { /* ignore */ }
+                }}
+                className="p-1 rounded-lg border cursor-pointer hover:opacity-85"
+                style={{ borderColor: 'var(--desk-border)', backgroundColor: 'var(--desk-card-soft)' }}
+                title="朗读发音"
+              >
+                <Volume2 className="w-3.5 h-3.5" style={{ color: 'var(--desk-accent-strong)' }} />
+              </button>
+              <button
+                type="button"
+                onClick={() => setWordLookup(null)}
+                className="p-1 rounded-lg opacity-60 hover:opacity-100 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+
+          {wordLookup.loading ? (
+            <div className="text-[11px] py-1" style={{ color: 'var(--desk-muted)' }}>正在检索本地 8000+ 真题词库...</div>
+          ) : wordLookup.entry ? (
+            <div className="space-y-1">
+              <div className="flex items-center gap-1.5">
+                {wordLookup.entry.exam_type && (
+                  <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold" style={{ backgroundColor: 'var(--desk-accent-soft)', color: 'var(--desk-accent-strong)' }}>
+                    {wordLookup.entry.exam_type}
+                  </span>
+                )}
+                {wordLookup.entry.pos && <span className="text-[10px] opacity-75">{wordLookup.entry.pos}</span>}
+              </div>
+              <div className="leading-relaxed">{wordLookup.entry.meaning}</div>
+            </div>
+          ) : (
+            <div className="text-[11px]" style={{ color: 'var(--desk-muted)' }}>
+              本地词库暂未收录，可直接加入生词本并补充释义。
+            </div>
+          )}
+
+          <div className="flex items-center justify-end gap-1.5 pt-1 border-t" style={{ borderColor: 'var(--desk-border)' }}>
+            {wordLookup.added ? (
+              <span className="text-[11px] font-semibold" style={{ color: 'var(--desk-accent-strong)' }}>✅ 已加入生词本</span>
+            ) : (
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    if (wordLookup.entry?.id) {
+                      await api.updateEnglishVocab(wordLookup.entry.id, { is_starred: 1 });
+                    } else {
+                      await api.addEnglishVocab({
+                        word: wordLookup.word,
+                        exam_type: 'CUSTOM',
+                        meaning: '阅读真题摘录生词',
+                        is_starred: 1,
+                      });
+                    }
+                    setWordLookup((prev) => (prev ? { ...prev, added: true } : null));
+                    onNotify?.(`⭐ 已将「${wordLookup.word}」加入生词本`);
+                  } catch (err) {
+                    onNotify?.(err.message || '加入生词本失败');
+                  }
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl font-semibold cursor-pointer text-[11px]"
+                style={{ backgroundColor: 'var(--desk-accent)', color: 'var(--desk-accent-fg)' }}
+              >
+                <Star className="w-3 h-3" /> 加入生词本
+              </button>
+            )}
+          </div>
         </div>
       )}
     </section>

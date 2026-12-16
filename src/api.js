@@ -1,7 +1,99 @@
+import { requestConfirm } from './utils/confirmDialog.js';
+
+function getDeletePromptInfo(path = '', options = {}) {
+  const method = String(options.method || 'GET').toUpperCase();
+  if (path === '/api/files/empty-trash') {
+    return {
+      title: '确认清空回收站',
+      message: '确定要彻底清空回收站中的所有文件吗？',
+      detail: '此操作不可恢复，文件将从本地磁盘永久删除。',
+      confirmText: '彻底清空',
+    };
+  }
+  if (path === '/api/files/batch-action' && options.body) {
+    try {
+      const b = JSON.parse(options.body);
+      if (b.action === 'permanent_delete') {
+        return {
+          title: '确认彻底删除',
+          message: `确定要永久删除选中的 ${b.ids?.length || 0} 个文件吗？`,
+          detail: '此操作不可恢复。',
+          confirmText: '永久删除',
+        };
+      }
+      if (b.action === 'trash') {
+        return {
+          title: '确认移入回收站',
+          message: `确定要将选中的 ${b.ids?.length || 0} 个文件移入回收站吗？`,
+          detail: '后续可在回收站中一键还原。',
+          confirmText: '移入回收站',
+        };
+      }
+    } catch { /* ignore */ }
+    return null;
+  }
+  if (path === '/api/tasks/batch-action' && options.body) {
+    try {
+      const b = JSON.parse(options.body);
+      if (b.action === 'delete') {
+        return {
+          title: '确认批量删除任务',
+          message: `确定要删除选中的 ${b.ids?.length || 0} 条任务吗？`,
+          detail: '删除后无法恢复。',
+          confirmText: '确认删除',
+        };
+      }
+    } catch { /* ignore */ }
+    return null;
+  }
+  if (method !== 'DELETE') return null;
+
+  if (path.startsWith('/api/tasks/')) return { title: '确认删除任务', message: '确定要删除这条任务吗？', detail: '删除后如需恢复，可在 5 秒内点击底部「撤销」。' };
+  if (path.startsWith('/api/task-sets/')) return { title: '确认删除子分组 / 任务集', message: '确定要删除这个子分组 / 任务集吗？', detail: '里面的任务本身会保留，不会被删除。' };
+  if (path.startsWith('/api/task-set-templates/')) return { title: '确认删除模板', message: '确定要删除这个任务集模板吗？' };
+  if (path.startsWith('/api/goal-snapshots/')) return { title: '确认删除目标快照', message: '确定要删除这条历史目标快照吗？' };
+  if (path.includes('/ai-chat')) return { title: '确认清空 AI 对话', message: '确定要清空历史 AI 对话记录吗？', confirmText: '确认清空' };
+  if (path.includes('/cover')) return { title: '确认恢复默认封面', message: '确定要清除自定义封面并恢复默认样式吗？', confirmText: '确认清除' };
+  if (path.startsWith('/api/books/')) return { title: '确认移除书籍', message: '确定要从书库中删除这本书籍吗？', detail: '该书的阅读进度与关联书摘也会一并移除。' };
+  if (path.startsWith('/api/bookmarks/')) return { title: '确认删除书签', message: '确定要删除这个书签吗？' };
+  if (path.startsWith('/api/book-notes/')) return { title: '确认删除书摘笔记', message: '确定要删除这条阅读笔记吗？' };
+  if (path.startsWith('/api/courses/')) return { title: '确认删除课程', message: '确定要移除这门在线课程吗？', detail: '该课程的剧集列表、学习进度与笔记将一并移除。' };
+  if (path.startsWith('/api/course-episodes/')) return { title: '确认删除剧集', message: '确定要删除这一集课程视频吗？' };
+  if (path.startsWith('/api/course-notes/')) return { title: '确认删除课程笔记', message: '确定要删除这条时间轴笔记吗？' };
+  if (path.startsWith('/api/course-mistakes/')) return { title: '确认删除错题记录', message: '确定要删除这条课程错题记录吗？' };
+  if (path.startsWith('/api/english/vocab/')) return { title: '确认删除词汇', message: '确定要从词库中删除这个单词吗？' };
+  if (path.startsWith('/api/english/corpus/')) return { title: '确认删除语料', message: '确定要删除这条写作/口语语料吗？' };
+  if (path.startsWith('/api/focus/collections/')) return { title: '确认删除待办集', message: '确定要删除这个专注待办集吗？' };
+  if (path.startsWith('/api/focus/todos/')) return { title: '确认删除专注待办', message: '确定要删除这条专注待办事项吗？' };
+  if (path.startsWith('/api/focus/sessions/')) return { title: '确认删除专注记录', message: '确定要删除这条番茄专注历史记录吗？' };
+  if (path.startsWith('/api/file-folders/')) return { title: '确认删除文件夹', message: '确定要删除这个文件夹吗？', detail: '文件本身会保留在资料库中。' };
+  if (path.startsWith('/api/files/')) {
+    if (path.includes('permanent=1')) {
+      return { title: '确认彻底删除文件', message: '确定要永久删除这个文件吗？', detail: '此操作不可恢复，文件将从磁盘删除。', confirmText: '永久删除' };
+    }
+    return { title: '确认删除文件', message: '确定要将这个文件移入回收站吗？', detail: '后续可在回收站中还原。', confirmText: '移入回收站' };
+  }
+  if (path.startsWith('/api/notes/')) return { title: '确认删除知识笔记', message: '确定要删除这篇知识库 Markdown 笔记吗？', detail: '对应的本地 .md 文件也会一并删除。' };
+  if (path === '/api/settings/wallpaper') return { title: '确认清除壁纸', message: '确定要清除自定义背景壁纸吗？', confirmText: '确认清除' };
+  return { title: '确认删除', message: '确定要删除这项内容吗？' };
+}
+
 async function request(path, options = {}) {
+  const { skipConfirm = false, ...fetchOptions } = options;
+  if (!skipConfirm) {
+    const prompt = getDeletePromptInfo(path, fetchOptions);
+    if (prompt) {
+      const ok = await requestConfirm(prompt);
+      if (!ok) {
+        const err = new Error('已取消删除');
+        err.isCancelled = true;
+        throw err;
+      }
+    }
+  }
   const res = await fetch(path, {
-    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
-    ...options,
+    headers: { 'Content-Type': 'application/json', ...(fetchOptions.headers || {}) },
+    ...fetchOptions,
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -40,7 +132,7 @@ export const api = {
   updateReading: (id, patch) => request(`/api/reading/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
   createBook: (payload) => request('/api/books', { method: 'POST', body: JSON.stringify(payload) }),
   updateBook: (id, patch) => request(`/api/books/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
-  deleteBook: (id) => request(`/api/books/${id}`, { method: 'DELETE' }),
+  deleteBook: (id, opts = {}) => request(`/api/books/${id}`, { method: 'DELETE', ...opts }),
   async uploadBookCover(bookId, file) {
     const res = await fetch(`/api/books/${bookId}/cover`, {
       method: 'POST',
@@ -199,6 +291,7 @@ export const api = {
   updateFileFolder: (id, patch) => request(`/api/file-folders/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
   deleteFileFolder: (id) => request(`/api/file-folders/${id}`, { method: 'DELETE' }),
   batchFileAction: (payload) => request('/api/files/batch-action', { method: 'POST', body: JSON.stringify(payload) }),
+  getFileFullText: (id) => request(`/api/files/${id}/text`),
   getFileOfficePreview: (id) => request(`/api/files/${id}/office-preview`),
   getFileZipPreview: (id) => request(`/api/files/${id}/zip-preview`),
   getFileDuplicates: () => request('/api/files/duplicates'),
