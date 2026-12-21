@@ -21,11 +21,14 @@ import {
   Trash2,
   Clock,
   Timer,
+  CalendarDays,
+  Workflow,
   PanelLeftClose,
   PanelLeftOpen,
 } from 'lucide-react';
 import { formatBytes, getIsoWeekNumber } from '../constants.js';
 import { confirmDelete } from '../utils/confirmDialog.js';
+import { getNextTimetableClass } from '../utils/timetableHelper.js';
 
 const WEEKDAYS_CN = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 
@@ -59,6 +62,9 @@ export default function Sidebar({
   mobileOpen,
   onCloseMobile,
   onLogSidebarFocus,
+  timetableEntries = [],
+  settings = {},
+  onOpenAutomation,
 }) {
   const [now, setNow] = useState(() => new Date());
   const [calYear, setCalYear] = useState(() => Number(today.slice(0, 4)));
@@ -273,6 +279,7 @@ export default function Sidebar({
   const navRailItems = [
     { id: 'overview', icon: LayoutGrid, title: '工作台总览（含每日要闻）', action: () => onSelectTab('overview') },
     { id: 'tasks', icon: CheckSquare, title: '任务与目标 (OKR)', action: () => onSelectTab('tasks') },
+    { id: 'timetable', icon: CalendarDays, title: '大学课表 / 固定日程周视图', action: () => onSelectTab('timetable') },
     { id: 'focus', icon: Timer, title: '专注（番茄ToDo 自习室）', action: () => onSelectTab('focus') },
     { id: 'bookshelf', icon: Library, title: '我的书库（书架）', action: () => onSelectTab('bookshelf') },
     { id: 'courses', icon: PlayCircle, title: '在线课程（本地视频 / B站 / 网课）', action: () => onSelectTab('courses') },
@@ -280,6 +287,11 @@ export default function Sidebar({
     { id: 'files', icon: FolderOpen, title: '资料与知识库（文件预览 / AI问答 / Markdown 笔记）', action: () => onSelectTab('files') },
     { id: 'ai', icon: Sparkles, title: 'AI 助手', action: () => onOpenAiDrawer() },
   ];
+
+  const nextClass = React.useMemo(
+    () => getNextTimetableClass(timetableEntries, settings, now),
+    [timetableEntries, settings, now],
+  );
 
   const handleNav = (fn) => {
     fn();
@@ -338,6 +350,15 @@ export default function Sidebar({
             title={sidebarCollapsed ? '展开侧边信息栏' : '收起侧边栏（极简沉浸模式）'}
           >
             {sidebarCollapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
+          </button>
+          <button
+            type="button"
+            onClick={onOpenAutomation}
+            className="w-9 h-9 rounded-xl flex items-center justify-center transition cursor-pointer hover:opacity-80"
+            style={{ color: 'var(--desk-muted)' }}
+            title="定时自动化工作流（本地规则引擎）"
+          >
+            <Workflow className="w-4 h-4" />
           </button>
           <button
             type="button"
@@ -472,6 +493,34 @@ export default function Sidebar({
               </div>
             </div>
           </div>
+
+          {/* #10 Live Next Class Banner (auto-hides if no classes left today) */}
+          {nextClass && (
+            <button
+              type="button"
+              onClick={() => handleNav(() => onSelectTab('timetable'))}
+              className="w-full text-left px-3 py-2 rounded-2xl border text-xs transition hover:opacity-90 cursor-pointer space-y-0.5"
+              style={{
+                backgroundColor: 'var(--desk-accent-soft)',
+                borderColor: 'var(--desk-accent)',
+                color: 'var(--desk-accent-strong)',
+              }}
+              title="点击打开大学课表"
+            >
+              <div className="flex items-center justify-between gap-1 text-[10px] font-bold">
+                <span>{nextClass.status === 'ongoing' ? '🎓 正在上课' : '🏫 下一节课'}</span>
+                <span className="tabular-nums">
+                  {nextClass.status === 'ongoing' ? `剩 ${nextClass.minutesLeft} 分` : `${nextClass.minutesUntil} 分后`}
+                </span>
+              </div>
+              <div className="font-bold text-[11px] truncate" style={{ color: 'var(--desk-text)' }}>
+                {nextClass.entry.title}
+              </div>
+              <div className="text-[10px] truncate opacity-80">
+                {nextClass.startTime}-{nextClass.endTime}{nextClass.entry.location ? ` · ${nextClass.entry.location}` : ''}
+              </div>
+            </button>
+          )}
 
           {/* Focus Pomodoro Timer */}
           <div className="p-3 rounded-2xl border space-y-2" style={{ backgroundColor: 'var(--desk-card-soft)', borderColor: 'var(--desk-border)' }}>

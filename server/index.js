@@ -5,6 +5,8 @@ import { computeEnglishSkills, buildSprintTasks } from './englishSkills.js';
 import { parseOfficeFilePreview } from './officePreview.js';
 import { initLogger, writeLog } from './logger.js';
 import { handleSystemRoutes, pruneOldSnapshots } from './routes/system.js';
+import { handleTimetableRoutes } from './routes/timetable.js';
+import { handleAutomationRoutes } from './routes/automation.js';
 import { parseZipPreview } from './routes/zipPreview.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -300,6 +302,7 @@ export function createMossServer() {
       files,
       trashedFiles,
       fileFolders,
+      timetableEntries: db.prepare('SELECT * FROM timetable_entries ORDER BY day_of_week ASC, start_period ASC, id ASC').all(),
       notes,
       latestReview,
       settings,
@@ -345,6 +348,14 @@ export function createMossServer() {
     try {
       // --- System Routes (#4 Update Check & #12 Diagnostic Logs) ---
       if (await handleSystemRoutes({ req, res, pathname, method, projectRoot: PROJECT_ROOT, dataDir, sendJson })) {
+        return;
+      }
+
+      // --- Timetable Routes (#10) & Local Automation Workflow Routes (#25) ---
+      if (await handleTimetableRoutes({ req, res, pathname, method, db, sendJson, readJsonBody })) {
+        return;
+      }
+      if (await handleAutomationRoutes({ req, res, pathname, method, db, dbPath, dataDir, sendJson, readJsonBody })) {
         return;
       }
 

@@ -2,6 +2,23 @@
 
 All notable changes to **MossDesk** are documented in this file.
 
+## [1.2.0] - 2026-12-21 — Standalone University Timetable, 14-Track Soundscapes & Local Automation Engine
+
+### 1. Standalone University Timetable & Recurring Schedule Module (`TimetableView`)
+- **Dedicated Left-Rail Module**: Added a brand-new standalone **大学课表 & 固定日程周视图** module (`src/components/TimetableView.jsx`, lazy-loaded + Keep-Alive) with SQLite `timetable_entries` persistence and full REST API (`server/routes/timetable.js`).
+- **Interactive Weekly Grid (Mon–Sun × 12 Periods)**: Visual multi-period course blocks with color coding, course/meeting/study types, classroom & teacher labels, week range (`第 1–30 周`), All/Odd/Even week filtering, inactive-week dimming toggle, and click-any-slot quick add.
+- **Semester & Custom Bell Schedule**: Configurable semester Week-1 Monday start date (auto-calculates current week number with Previous/Current/Next week navigation) and fully customizable 12-period start/end times.
+- **Standard `.ics` / `.json` Import & Export**: Supports importing schedules exported from WakeUp, SuperCourse, or Google Calendar and exporting to standard `.ics` calendar files.
+- **Exam Countdown Pinning & Sidebar Live "Next Class" Banner**: One-click pin exam dates to the left Sidebar countdown; Sidebar automatically shows a live **「正在上课 / 下一节课」** card with classroom and minutes remaining.
+
+### 2. Expanded 14-Track Studio Ambient Soundscape Mixer
+- **6 New MIT-Licensed Studio-Recorded Offline MP3s**: Added `thunder.mp3` (远方雷雨), `river.mp3` (溪流潺潺), `night.mp3` (深夜自习), `train.mp3` (列车铁轨), `clock.mp3` (书房钟摆), and `birds.mp3` (清晨鸟鸣) — expanding the offline multi-track mixer from 8 to **14 high-fidelity studio tracks**.
+- **5 Curated One-Click Study Soundscape Presets**: Added `🌧️ 雨夜自习`, `🏛️ 静谧图书馆`, `🔥 壁炉冬夜`, `🚂 列车阅读`, and `🌲 林间溪流` presets with balanced per-track volume mixes.
+
+### 3. Local Automation Workflow Engine (`AutomationModal`)
+- **SQLite Rule Engine & Execution Logs (`server/routes/automation.js`)**: Added `automation_rules` & `automation_logs` tables, background 60-second heartbeat scheduler (`src/App.jsx`), and left-rail quick entry modal (`src/components/AutomationModal.jsx`).
+- **4 Built-in Ready-to-Use Presets + Custom Rules**: Daily bedtime study review reminder, Sunday auto weekly report to Knowledge Base + database snapshot backup, daily morning overdue-task auto-rollover to today, and evening English vocab due reminder — plus custom daily/weekday/weekly rules with one-click **试运行 (Run Now)**, execution logs, and native desktop notifications.
+
 ## [1.1.0] - 2026-12-16 — 3-Level Nested Categories, Full-Text Reading Suite & 26 UX Polish Upgrades
 
 ### 1. Universal 3-Level Nested Categories & Organization

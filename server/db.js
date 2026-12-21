@@ -379,6 +379,46 @@ export function initDatabase() {
       created_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS timetable_entries (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      title TEXT NOT NULL,
+      teacher TEXT DEFAULT '',
+      location TEXT DEFAULT '',
+      day_of_week INTEGER NOT NULL DEFAULT 1,
+      start_period INTEGER NOT NULL DEFAULT 1,
+      end_period INTEGER NOT NULL DEFAULT 2,
+      start_week INTEGER NOT NULL DEFAULT 1,
+      end_week INTEGER NOT NULL DEFAULT 16,
+      week_type TEXT NOT NULL DEFAULT 'all',
+      color TEXT DEFAULT '#5e8b49',
+      kind TEXT NOT NULL DEFAULT 'course',
+      exam_date TEXT DEFAULT '',
+      notes TEXT DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS automation_rules (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      trigger_type TEXT NOT NULL DEFAULT 'daily',
+      trigger_time TEXT NOT NULL DEFAULT '21:00',
+      trigger_day TEXT DEFAULT '',
+      action_type TEXT NOT NULL DEFAULT 'notify',
+      action_config_json TEXT NOT NULL DEFAULT '{}',
+      enabled INTEGER NOT NULL DEFAULT 1,
+      last_run_at TEXT DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS automation_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      rule_id INTEGER DEFAULT 0,
+      rule_name TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'ok',
+      summary TEXT DEFAULT '',
+      ran_at TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS focus_todos (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       collection_id INTEGER NOT NULL DEFAULT 0,

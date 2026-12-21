@@ -28,7 +28,7 @@ import {
   Volume2,
 } from 'lucide-react';
 import { api } from '../api.js';
-import { AMBIENT_TRACKS, CHIME_OPTIONS, ambientMixer, playGentleChime } from '../utils/whiteNoise.js';
+import { AMBIENT_PRESETS, AMBIENT_TRACKS, CHIME_OPTIONS, ambientMixer, playGentleChime } from '../utils/whiteNoise.js';
 
 const TAG_COLORS = {
   '英语': '#3b82f6',
@@ -1187,12 +1187,12 @@ export default function FocusStudioView({
               </div>
             </div>
 
-            {/* Real Multi-Track Ambient Mixer (#13) */}
+            {/* Real Multi-Track Ambient Mixer (#6 Expanded 14 Tracks + 5 Curated Presets + Local Study Music) */}
             <div className="desk-card rounded-2xl p-4 space-y-3">
-              <div className="flex items-center justify-between text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span className="text-sm font-bold flex items-center gap-1.5">
                   <Headphones className="w-4 h-4" style={{ color: 'var(--desk-accent-strong)' }} />
-                  <span>真实录音声景混音台（可多音轨叠加）</span>
+                  <span>真实录音声景混音台（14 轨离线高保真 · 支持叠加）</span>
                 </span>
                 {activeTracks.length > 0 && (
                   <button
@@ -1205,7 +1205,27 @@ export default function FocusStudioView({
                   </button>
                 )}
               </div>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-xs">
+              {/* One-Click Study Soundscape Presets */}
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                <span className="opacity-65" style={{ color: 'var(--desk-muted)' }}>场景预设:</span>
+                {AMBIENT_PRESETS.map((pr) => (
+                  <button
+                    key={pr.id}
+                    type="button"
+                    onClick={() => {
+                      const ids = ambientMixer.applyPreset(pr.tracks);
+                      setActiveTracks(ids);
+                      setTrackVols((prev) => ({ ...prev, ...pr.tracks }));
+                      onNotify?.(`🎧 已切换声景预设「${pr.label}」`);
+                    }}
+                    className="px-2.5 py-1 rounded-full border cursor-pointer hover:opacity-85 transition"
+                    style={{ backgroundColor: 'var(--desk-accent-soft)', borderColor: 'var(--desk-accent)', color: 'var(--desk-accent-strong)', fontWeight: 500 }}
+                  >
+                    {pr.label}
+                  </button>
+                ))}
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-7 gap-1.5 text-xs">
                 {AMBIENT_TRACKS.map((n) => {
                   const active = activeTracks.includes(n.id);
                   return (

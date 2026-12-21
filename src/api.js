@@ -74,6 +74,8 @@ function getDeletePromptInfo(path = '', options = {}) {
     return { title: '确认删除文件', message: '确定要将这个文件移入回收站吗？', detail: '后续可在回收站中还原。', confirmText: '移入回收站' };
   }
   if (path.startsWith('/api/notes/')) return { title: '确认删除知识笔记', message: '确定要删除这篇知识库 Markdown 笔记吗？', detail: '对应的本地 .md 文件也会一并删除。' };
+  if (path.startsWith('/api/timetable/')) return { title: '确认删除课表日程', message: '确定要从课表中删除这节课程 / 固定日程吗？' };
+  if (path.startsWith('/api/automations/')) return { title: '确认删除自动化规则', message: '确定要删除这条定时自动化规则吗？' };
   if (path === '/api/settings/wallpaper') return { title: '确认清除壁纸', message: '确定要清除自定义背景壁纸吗？', confirmText: '确认清除' };
   return { title: '确认删除', message: '确定要删除这项内容吗？' };
 }
@@ -347,6 +349,21 @@ export const api = {
   chatAi: (message, history, sources) =>
     request('/api/ai/chat', { method: 'POST', body: JSON.stringify({ message, history, sources }) }),
   checkAppUpdate: () => request('/api/system/check-update'),
+
+  // Timetable (#10)
+  getTimetable: () => request('/api/timetable'),
+  createTimetableEntry: (payload) => request('/api/timetable', { method: 'POST', body: JSON.stringify(payload) }),
+  updateTimetableEntry: (id, patch) => request(`/api/timetable/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+  deleteTimetableEntry: (id) => request(`/api/timetable/${id}`, { method: 'DELETE' }),
+  importTimetableEntries: (entries) => request('/api/timetable/import', { method: 'POST', body: JSON.stringify({ entries }) }),
+
+  // Local Automation Workflow Engine (#25)
+  getAutomations: () => request('/api/automations'),
+  createAutomation: (payload) => request('/api/automations', { method: 'POST', body: JSON.stringify(payload) }),
+  updateAutomation: (id, patch) => request(`/api/automations/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+  deleteAutomation: (id) => request(`/api/automations/${id}`, { method: 'DELETE' }),
+  runAutomationNow: (id) => request(`/api/automations/${id}/run`, { method: 'POST', body: '{}' }),
+  tickAutomations: () => request('/api/automations/tick', { method: 'POST', body: '{}' }),
   translateText: (textOrPayload, direction = 'auto') => {
     const payload = typeof textOrPayload === 'string'
       ? { text: textOrPayload, direction }

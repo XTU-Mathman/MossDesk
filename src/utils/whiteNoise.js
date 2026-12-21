@@ -4,12 +4,26 @@
 export const AMBIENT_TRACKS = [
   { id: 'rain', label: '窗外细雨', icon: '🌧️', src: '/sounds/rain.mp3' },
   { id: 'rain-leaves', label: '林间雨滴', icon: '🍃', src: '/sounds/rain-leaves.mp3' },
+  { id: 'thunder', label: '远方雷雨', icon: '⛈️', src: '/sounds/thunder.mp3' },
   { id: 'library', label: '图书馆', icon: '🏛️', src: '/sounds/library.mp3' },
   { id: 'cafe', label: '咖啡馆', icon: '☕', src: '/sounds/cafe.mp3' },
-  { id: 'campfire', label: '冬日篝火', icon: '🔥', src: '/sounds/campfire.mp3' },
-  { id: 'waves', label: '海浪拍岸', icon: '🌊', src: '/sounds/waves.mp3' },
+  { id: 'night', label: '深夜自习', icon: '🌙', src: '/sounds/night.mp3' },
+  { id: 'campfire', label: '壁炉柴火', icon: '🔥', src: '/sounds/campfire.mp3' },
+  { id: 'waves', label: '海浪潮汐', icon: '🌊', src: '/sounds/waves.mp3' },
+  { id: 'river', label: '溪流潺潺', icon: '🏞️', src: '/sounds/river.mp3' },
   { id: 'forest', label: '森林微风', icon: '🌲', src: '/sounds/forest.mp3' },
+  { id: 'birds', label: '清晨鸟鸣', icon: '🐦', src: '/sounds/birds.mp3' },
+  { id: 'train', label: '列车铁轨', icon: '🚂', src: '/sounds/train.mp3' },
+  { id: 'clock', label: '书房钟摆', icon: '🕰️', src: '/sounds/clock.mp3' },
   { id: 'keyboard', label: '键盘敲击', icon: '⌨️', src: '/sounds/keyboard.mp3' },
+];
+
+export const AMBIENT_PRESETS = [
+  { id: 'rain-study', label: '🌧️ 雨夜自习', tracks: { rain: 0.55, thunder: 0.3, clock: 0.25 } },
+  { id: 'library-focus', label: '🏛️ 静谧图书馆', tracks: { library: 0.6, keyboard: 0.25 } },
+  { id: 'winter-hearth', label: '🔥 壁炉冬夜', tracks: { campfire: 0.65, night: 0.35 } },
+  { id: 'train-read', label: '🚂 列车阅读', tracks: { train: 0.55, 'rain-leaves': 0.4 } },
+  { id: 'morning-stream', label: '🌲 林间溪流', tracks: { river: 0.5, birds: 0.35, forest: 0.3 } },
 ];
 
 export const CHIME_OPTIONS = [
@@ -63,6 +77,18 @@ class AmbientMixer {
       try { audio.pause(); audio.src = ''; } catch { /* noop */ }
       this.audios.delete(id);
     }
+  }
+
+  applyPreset(trackMap = {}) {
+    this.stopAll();
+    const ids = [];
+    for (const [id, vol] of Object.entries(trackMap)) {
+      if (this.toggleTrack(id, vol)) {
+        this.setTrackVolume(id, vol);
+        ids.push(id);
+      }
+    }
+    return ids;
   }
 
   stopAll() {

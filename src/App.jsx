@@ -26,11 +26,13 @@ const loadCourses = () => import('./components/CoursesView.jsx');
 const loadEnglish = () => import('./components/EnglishView.jsx');
 const loadFocusStudio = () => import('./components/FocusStudioView.jsx');
 const loadTasksGoals = () => import('./components/TasksGoalsView.jsx');
+const loadTimetable = () => import('./components/TimetableView.jsx');
 const loadBookReader = () => import('./components/BookReaderModal.jsx');
 const loadAiDrawer = () => import('./components/AiDrawer.jsx');
 const loadSettingsModal = () => import('./components/SettingsModal.jsx');
 const loadSearchModal = () => import('./components/SearchModal.jsx');
 const loadOnboardingModal = () => import('./components/OnboardingModal.jsx');
+const loadAutomationModal = () => import('./components/AutomationModal.jsx');
 
 const FileVaultView = lazy(loadFileVault);
 const BookshelfView = lazy(loadBookshelf);
@@ -38,11 +40,13 @@ const CoursesView = lazy(loadCourses);
 const EnglishView = lazy(loadEnglish);
 const FocusStudioView = lazy(loadFocusStudio);
 const TasksGoalsView = lazy(loadTasksGoals);
+const TimetableView = lazy(loadTimetable);
 const BookReaderModal = lazy(loadBookReader);
 const AiDrawer = lazy(loadAiDrawer);
 const SettingsModal = lazy(loadSettingsModal);
 const SearchModal = lazy(loadSearchModal);
 const OnboardingModal = lazy(loadOnboardingModal);
+const AutomationModal = lazy(loadAutomationModal);
 
 export default function App() {
   const [loading, setLoading] = useState(true);
@@ -65,6 +69,7 @@ export default function App() {
   const [settingsTab, setSettingsTab] = useState('ai');
   const [searchOpen, setSearchOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [automationOpen, setAutomationOpen] = useState(false);
 
   const [uploading, setUploading] = useState(false);
   const [backingUp, setBackingUp] = useState(false);
@@ -89,6 +94,7 @@ export default function App() {
     const timer = setTimeout(() => {
       const loaders = [
         loadTasksGoals,
+        loadTimetable,
         loadFocusStudio,
         loadBookshelf,
         loadCourses,
@@ -424,6 +430,24 @@ export default function App() {
     const iv = setInterval(checkReminders, 30000);
     return () => clearInterval(iv);
   }, [data?.tasks, data?.today]);
+
+  // #25 Local Automation Workflow Heartbeat (checks every 60s)
+  useEffect(() => {
+    const runTick = async () => {
+      try {
+        const res = await api.tickAutomations();
+        if (res?.triggered?.length) {
+          for (const tr of res.triggered) {
+            if (tr.notify) window.mossDesktop?.notify?.(tr.notify.title, tr.notify.body);
+            showToast(`⚡ 自动化「${tr.ruleName}」：${tr.summary}`);
+          }
+          refreshAll(data?.heatmap?.year, data?.heatmap?.month);
+        }
+      } catch { /* ignore */ }
+    };
+    const iv = setInterval(runTick, 60000);
+    return () => clearInterval(iv);
+  }, [refreshAll, showToast, data?.heatmap?.year, data?.heatmap?.month]);
 
   const handleDeleteTask = async (id) => {
     const backup = data?.tasks?.find((t) => t.id === id);
@@ -778,6 +802,7 @@ export default function App() {
   const breadcrumbMap = {
     overview: '00 Home / 工作台',
     tasks: '01 Tasks & OKR / 任务与目标',
+    timetable: '02 Timetable / 大学课表与固定日程',
     focus: '02 Focus / 番茄专注自习室',
     bookshelf: '我的书库 / 私人书架',
     files: '03 资料与知识库 / 文件预览 · AI问答 · Markdown 笔记',
@@ -887,12 +912,15 @@ export default function App() {
               showToast?.(err.message || '记录失败', true);
             }
           }}
+          timetableEntries={data.timetableEntries || []}
+          settings={data.settings || {}}
+          onOpenAutomation={() => setAutomationOpen(true)}
         />
 
         <main
           id="mossMainCanvas"
           className={`flex-1 min-h-0 min-w-0 p-2.5 sm:p-3 flex flex-col gap-2.5 desk-scrollbar ${
-            activeTab === 'overview' || activeTab === 'tasks' || activeTab === 'goals' || activeTab === 'files'
+            activeTab === 'overview' || activeTab === 'tasks' || activeTab === 'goals' || activeTab === 'files' || activeTab === 'timetable'
               ? 'overflow-y-auto xl:overflow-hidden'
               : 'overflow-y-auto'
           }`}
@@ -903,7 +931,7 @@ export default function App() {
               正在加载板块...
             </div>
           }>
-          {activeTab !== 'tasks' && activeTab !== 'goals' && activeTab !== 'files' && (
+          {activeTab !== 'tasks' && activeTab !== 'goals' && activeTab !== 'files' && activeTab !== 'timetable' && (
             <HeroBanner
               theme={theme}
               today={today}
@@ -1021,6 +1049,19 @@ export default function App() {
                 onRefreshAll={() => refreshAll(data?.heatmap?.year, data?.heatmap?.month)}
                 onNotify={showToast}
                 onOpenAiSettings={() => { setSettingsTab('ai'); setSettingsOpen(true); }}
+              />
+            </div>
+          )}
+
+          {visitedTabs.timetable && (
+            <div className={activeTab === 'timetable' ? 'flex-1 min-h-0 flex flex-col' : 'hidden'}>
+              <TimetableView
+                entries={data.timetableEntries || []}
+                settings={data.settings || {}}
+                onSaveSettings={handleSaveSettings}
+                onPinDeadline={handlePinTaskToDeadline}
+                onRefreshAll={() => refreshAll(data?.heatmap?.year, data?.heatmap?.month)}
+                onNotify={showToast}
               />
             </div>
           )}
@@ -1186,7 +1227,13 @@ export default function App() {
               </section>
               )}
             </div>
-          </Suspense>
+          <AutomationModal
+        open={automationOpen}
+        onClose={() => setAutomationOpen(false)}
+        onRefreshAll={() => refreshAll(data?.heatmap?.year, data?.heatmap?.month)}
+        onNotify={showToast}
+      />
+      </Suspense>
           </ErrorBoundary>
         </main>
       </div>
@@ -1286,6 +1333,12 @@ export default function App() {
           showToast('🎉 工作台初始化完成，祝学习高效！');
         }}
         onOpenAiSettings={() => { setSettingsTab('ai'); setSettingsOpen(true); }}
+      />
+      <AutomationModal
+        open={automationOpen}
+        onClose={() => setAutomationOpen(false)}
+        onRefreshAll={() => refreshAll(data?.heatmap?.year, data?.heatmap?.month)}
+        onNotify={showToast}
       />
       </Suspense>
 
