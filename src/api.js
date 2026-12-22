@@ -76,6 +76,7 @@ function getDeletePromptInfo(path = '', options = {}) {
   if (path.startsWith('/api/notes/')) return { title: '确认删除知识笔记', message: '确定要删除这篇知识库 Markdown 笔记吗？', detail: '对应的本地 .md 文件也会一并删除。' };
   if (path.startsWith('/api/timetable/')) return { title: '确认删除课表日程', message: '确定要从课表中删除这节课程 / 固定日程吗？' };
   if (path.startsWith('/api/automations/')) return { title: '确认删除自动化规则', message: '确定要删除这条定时自动化规则吗？' };
+  if (path.startsWith('/api/file-annotations/')) return { title: '确认删除 PDF 批注', message: '确定要删除这条 PDF 高亮与批注吗？' };
   if (path === '/api/settings/wallpaper') return { title: '确认清除壁纸', message: '确定要清除自定义背景壁纸吗？', confirmText: '确认清除' };
   return { title: '确认删除', message: '确定要删除这项内容吗？' };
 }
@@ -364,6 +365,23 @@ export const api = {
   deleteAutomation: (id) => request(`/api/automations/${id}`, { method: 'DELETE' }),
   runAutomationNow: (id) => request(`/api/automations/${id}/run`, { method: 'POST', body: '{}' }),
   tickAutomations: () => request('/api/automations/tick', { method: 'POST', body: '{}' }),
+
+  // Daily Timeline Panoramic Review (#3)
+  getDailyTimeline: (date = '') => request(`/api/timeline${date ? `?date=${encodeURIComponent(date)}` : ''}`),
+  generateDailyTimelineReview: (payload) => request('/api/timeline/ai-review', { method: 'POST', body: JSON.stringify(payload) }),
+
+  // PDF Native Highlights & Margin Annotations (#6)
+  getFileAnnotations: (fileId) => request(`/api/files/${fileId}/annotations`),
+  createFileAnnotation: (fileId, payload) => request(`/api/files/${fileId}/annotations`, { method: 'POST', body: JSON.stringify(payload) }),
+  updateFileAnnotation: (id, patch) => request(`/api/file-annotations/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+  deleteFileAnnotation: (id) => request(`/api/file-annotations/${id}`, { method: 'DELETE' }),
+  exportFileAnnotationsToNote: (fileId) => request(`/api/files/${fileId}/annotations/export-note`, { method: 'POST', body: '{}' }),
+
+  // Web Clipper (#7)
+  clipWebUrl: (payload) => request('/api/clip-url', { method: 'POST', body: JSON.stringify(payload) }),
+
+  // Local Semantic Vector Search & Cross-Vault AI RAG (#10)
+  semanticSearch: (payload) => request('/api/search/semantic', { method: 'POST', body: JSON.stringify(payload) }),
   translateText: (textOrPayload, direction = 'auto') => {
     const payload = typeof textOrPayload === 'string'
       ? { text: textOrPayload, direction }

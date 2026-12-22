@@ -455,6 +455,20 @@ export function initDatabase() {
       created_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS file_annotations (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+      page_num INTEGER NOT NULL DEFAULT 1,
+      color TEXT NOT NULL DEFAULT 'amber',
+      quote TEXT DEFAULT '',
+      note TEXT DEFAULT '',
+      rects_json TEXT DEFAULT '[]',
+      image_data TEXT DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_file_annotations_file ON file_annotations(file_id);
+
     CREATE INDEX IF NOT EXISTS idx_course_episodes_course ON course_episodes(course_id);
     CREATE INDEX IF NOT EXISTS idx_course_notes_course ON course_notes(course_id);
     CREATE INDEX IF NOT EXISTS idx_course_subtitles_course ON course_subtitles(course_id, ep_index);

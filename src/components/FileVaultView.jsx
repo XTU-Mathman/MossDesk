@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import hljs from 'highlight.js/lib/core';
 import javascript from 'highlight.js/lib/languages/javascript';
 import typescript from 'highlight.js/lib/languages/typescript';
@@ -64,7 +64,10 @@ import {
   Folder,
   FolderOpen,
   FolderPlus,
+  Globe,
   HardDrive,
+  Highlighter,
+  Brain,
   Image as ImageIcon,
   LayoutGrid,
   Link2,
@@ -92,6 +95,9 @@ import { api } from '../api.js';
 import { MODULES, formatBytes } from '../constants.js';
 import { looksLikeMarkdownOrLatex, renderMarkdownWithLatex } from '../utils/renderMarkdown.js';
 import { confirmDelete } from '../utils/confirmDialog.js';
+
+const PdfAnnotatorPane = lazy(() => import('./PdfAnnotatorPane.jsx'));
+const WebClipperModal = lazy(() => import('./WebClipperModal.jsx'));
 
 const CODE_EXTS = new Set([
   'js', 'jsx', 'ts', 'tsx', 'py', 'java', 'c', 'cpp', 'h', 'hpp', 'cs', 'go', 'rs',
@@ -240,6 +246,10 @@ export default function FileVaultView({
   onDeleteNote,
   onOpenBookBacklink,
   onOpenCourseBacklink,
+  onOpenSemanticSearch,
+  pendingPdfPageJump = null,
+  onClearPendingPdfPageJump,
+  openClipperSignal = 0,
 }) {
   // Unified Workspace Mode: 'files' (文件资料) | 'notes' (知识笔记)
   const [vaultMode, setVaultMode] = useState(initialVaultMode || 'files');
@@ -477,6 +487,9 @@ export default function FileVaultView({
   const [previewWide, setPreviewWide] = useState(false);
   const [previewScrollPct, setPreviewScrollPct] = useState(0);
   const [previewCanScroll, setPreviewCanScroll] = useState(false);
+  const [pdfNativeMode, setPdfNativeMode] = useState(true); // #6 Default to native highlighter/annotator
+  const [pdfInitialPage, setPdfInitialPage] = useState(1);
+  const [clipperOpen, setClipperOpen] = useState(false);
   const [findOpen, setFindOpen] = useState(false);
   const [findQuery, setFindQuery] = useState('');
   const [findMatchesCount, setFindMatchesCount] = useState(0);
@@ -485,6 +498,20 @@ export default function FileVaultView({
   const previewScrollRef = useRef(null);
   const previewBodyRef = useRef(null);
   const findInputRef = useRef(null);
+
+  useEffect(() => {
+    if (openClipperSignal > 0) setClipperOpen(true);
+  }, [openClipperSignal]);
+
+  useEffect(() => {
+    if (pendingPdfPageJump && pendingPdfPageJump.file) {
+      setVaultMode('files');
+      openFullPreview(pendingPdfPageJump.file);
+      setPdfNativeMode(true);
+      setPdfInitialPage(pendingPdfPageJump.pageNum || 1);
+      onClearPendingPdfPageJump?.();
+    }
+  }, [pendingPdfPageJump]);
 
   // #22 Clipboard Ctrl+V Paste Upload (screenshots & files)
   useEffect(() => {
@@ -1489,6 +1516,18 @@ export default function FileVaultView({
           </button>
         </div>
 
+        {/* #7 Web Clipper Quick Entry */}
+        <button
+          type="button"
+          onClick={() => setClipperOpen(true)}
+          className="w-full py-1.5 px-2.5 rounded-xl border font-semibold cursor-pointer flex items-center justify-center gap-1.5 shrink-0 transition hover:opacity-90 text-[11px]"
+          style={{ backgroundColor: 'var(--desk-accent-soft)', borderColor: 'var(--desk-accent)', color: 'var(--desk-accent-strong)' }}
+          title="粘贴任意公开网页 URL，一键抓取转为干净的本地 Markdown 笔记或资料"
+        >
+          <Globe className="w-3.5 h-3.5" />
+          <span>网页一键剪藏</span>
+        </button>
+
         {vaultMode === 'notes' ? (
           /* Knowledge Base Left Navigation */
           <div className="flex-1 min-h-0 flex flex-col gap-2.5 overflow-hidden">
@@ -2117,6 +2156,17 @@ export default function FileVaultView({
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                {getFileKind(fullPreviewFile) === 'pdf' && (
+                  <button
+                    type="button"
+                    onClick={() => setPdfNativeMode((v) => !v)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl border cursor-pointer font-semibold text-[11px]"
+                    style={pdfNativeMode ? { borderColor: 'var(--desk-accent)', backgroundColor: 'var(--desk-accent-soft)', color: 'var(--desk-accent-strong)' } : { borderColor: 'var(--desk-border)', backgroundColor: 'var(--desk-card-soft)' }}
+                    title="切换原生荧光笔批注视图 / 浏览器内置 PDF 视图"
+                  >
+                    <Highlighter className="w-3 h-3" /> {pdfNativeMode ? '批注视图' : '系统视图'}
+                  </button>
+                )}
                 {getFileKind(fullPreviewFile) === 'image' && (
                   <>
                     <button type="button" onClick={() => setLbZoom((z) => Math.min(4, z + 0.25))} className="p-1.5 rounded-xl border cursor-pointer" style={{ borderColor: 'var(--desk-border)' }} title="放大"><ZoomIn className="w-3.5 h-3.5" /></button>
@@ -2389,6 +2439,26 @@ export default function FileVaultView({
                   );
                 }
                 if (kind === 'pdf') {
+                  if (pdfNativeMode) {
+                    return (
+                      <Suspense fallback={<div className="flex-1 flex items-center justify-center text-xs" style={{ color: 'var(--desk-muted)' }}>正在加载 PDF 原生高亮批注引擎...</div>}>
+                        <PdfAnnotatorPane
+                          file={fullPreviewFile}
+                          initialPage={pdfInitialPage}
+                          onRefreshAll={onRefreshAll}
+                          onNotify={onNotify}
+                          onJumpNote={(note) => {
+                            if (note) {
+                              onSelectNoteFolder?.(note.folder || 'PDF批注');
+                              setActiveNoteId(note.id);
+                              setVaultMode('notes');
+                              onJumpKnowledgeNote?.(note);
+                            }
+                          }}
+                        />
+                      </Suspense>
+                    );
+                  }
                   return <iframe src={contentUrl} title={fullPreviewFile.original_name} className="w-full h-full border-0" />;
                 }
                 if (kind === 'video') {
@@ -2591,6 +2661,17 @@ export default function FileVaultView({
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
+            {onOpenSemanticSearch && (
+              <button
+                type="button"
+                onClick={onOpenSemanticSearch}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-[11px] font-semibold cursor-pointer hover:opacity-90"
+                style={{ borderColor: 'var(--desk-accent)', backgroundColor: 'var(--desk-accent-soft)', color: 'var(--desk-accent-strong)' }}
+                title="跨资料库、PDF批注、知识笔记自然语言语义检索 & AI 问答"
+              >
+                <Brain className="w-3.5 h-3.5" /> 语义搜索
+              </button>
+            )}
             <select
               value={moduleFilter}
               onChange={(e) => setModuleFilter(e.target.value)}
@@ -3638,6 +3719,29 @@ export default function FileVaultView({
           </div>
         </div>
       )}
+
+      {/* #7 Lazy Web Clipper Modal */}
+      <Suspense fallback={null}>
+        <WebClipperModal
+          open={clipperOpen}
+          onClose={() => setClipperOpen(false)}
+          customGroups={customGroups}
+          noteFolders={noteFolders.map(([name]) => name)}
+          onNotify={onNotify}
+          onClipSuccess={async (res) => {
+            await onRefreshAll?.();
+            if (res.mode === 'note' && res.note) {
+              onSelectNoteFolder?.(res.note.folder || '网页剪藏');
+              setActiveNoteId(res.note.id);
+              setVaultMode('notes');
+              onJumpKnowledgeNote?.(res.note);
+            } else if (res.mode === 'file' && res.file) {
+              setVaultMode('files');
+              openFullPreview(res.file);
+            }
+          }}
+        />
+      </Suspense>
     </section>
   );
 }

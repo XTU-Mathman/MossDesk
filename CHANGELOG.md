@@ -2,6 +2,27 @@
 
 All notable changes to **MossDesk** are documented in this file.
 
+## [1.3.0] - 2026-12-23 — Daily Timeline, PDF Highlighter & Annotations, Web Clipper & Local Semantic AI RAG
+
+### 1. Daily Timeline & Panoramic Review (`DailyTimelineModal`)
+- **Cross-Module Local-Timezone Aggregation (`server/routes/timeline.js`)**: Added `GET /api/timeline?date=YYYY-MM-DD` converting UTC ISO timestamps to local calendar dates (`toLocalDateStr()` / `extractHHMM()`), aggregating University Timetable classes, Pomodoro focus sessions, completed tasks, English learning logs/essays, Bookshelf & Course study logs/notes, and Knowledge Base notes into one chronological stream.
+- **AI Daily Review & Knowledge Base Export**: Added `POST /api/timeline/ai-review` with structured AI reflection (and an automatic offline local fallback when no API key is configured) plus optional one-click save into the Knowledge Base (`每日复盘` category).
+- **Quick Entry**: Added `src/components/DailyTimelineModal.jsx` (lazy-loaded in `App.jsx`), accessible directly from `AiReviewCard.jsx`「今日足迹」and the `Ctrl+K` command palette.
+
+### 2. Native PDF Highlighter & Margin Annotations (`PdfAnnotatorPane`)
+- **Persistent Annotation Storage (`server/db.js`, `server/routes/annotations.js`)**: Added the `file_annotations` SQLite table (`id, file_id, page_num, color, quote, note, rects_json, image_data, created_at`) with index `idx_file_annotations_file`, full CRUD endpoints (`GET/POST /api/files/:id/annotations`, `PATCH/DELETE /api/file-annotations/:id`), and global `ConfirmModal` delete protection in `src/api.js`.
+- **Interactive Annotator Workspace (`src/components/PdfAnnotatorPane.jsx`)**: Built on top of `PdfReaderView.jsx` (`pdfjs-dist`) with a 4-color floating highlighter & margin note popover, region snip capture persistence, collapsible right-side annotations rail with jump-to-page, inline editing/deletion, and seamless toggle with the system PDF iframe.
+- **One-Click Markdown Export**: Added `POST /api/files/:id/annotations/export-note` exporting all highlights and notes grouped by page into the Knowledge Base (`PDF批注` category).
+
+### 3. One-Click Web Clipper (`WebClipperModal`)
+- **Safe Server-Side Extractor (`server/routes/webClipper.js`)**: Added `POST /api/clip-url` with strict SSRF protection (blocking private/loopback IP ranges) and a zero-dependency `extractReadableMarkdown(html, baseUrl)` engine converting web articles into clean Markdown.
+- **Flexible Destination & Quick Trigger (`src/components/WebClipperModal.jsx`)**: Saves clipped articles directly to Knowledge Base notes or File Vault `.md` files; accessible from the File Vault left pane「网页一键剪藏」button and `Ctrl+K`.
+
+### 4. Local Semantic Search & Cross-Library AI RAG (`SearchModal`)
+- **Bilingual Hybrid Retrieval Engine (`server/routes/semanticSearch.js`)**: Added `POST /api/search/semantic` featuring a Chinese/English tokenizer, academic synonym expansion, and BM25/TF-IDF chunk ranking across File Vault disk text (up to 300 KB per file), PDF annotations, Knowledge Base notes, Book notes, and Course notes.
+- **Grounded AI RAG Answers with Citations**: Optional `withAiAnswer: true` generates answers grounded in top matching passages with clickable `[1]..[6]` citations (plus an offline extractive summary fallback).
+- **Dual-Mode Search Modal (`src/components/SearchModal.jsx`)**: Upgraded `Ctrl+K` with a switcher between **极速检索 & 指令** and **跨库语义搜索 & AI 问答**, scope filtering, and direct jump to files, PDF pages, or notes — plus a quick「语义搜索」button in `FileVaultView.jsx`.
+
 ## [1.2.0] - 2026-12-21 — Standalone University Timetable, 14-Track Soundscapes & Local Automation Engine
 
 ### 1. Standalone University Timetable & Recurring Schedule Module (`TimetableView`)

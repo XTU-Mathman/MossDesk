@@ -1,5 +1,5 @@
 import React from 'react';
-import { Sparkles, RefreshCw, MessageSquare, Settings } from 'lucide-react';
+import { Sparkles, RefreshCw, MessageSquare, Settings, Clock } from 'lucide-react';
 
 export default function AiReviewCard({
   review,
@@ -9,6 +9,7 @@ export default function AiReviewCard({
   onRegenerate,
   onOpenChat,
   onOpenSettings,
+  onOpenTimeline,
 }) {
   const highlight = review?.highlight || '点击右上角“生成复盘”，结合本周任务与目标生成结构化复盘摘要。';
   const issue = review?.issue || (aiConfigured ? '准备就绪，可分析本周高优任务积压与节奏分布。' : '当前尚未配置 AI API Key，点击“生成复盘”可先使用本地统计引擎。');
@@ -31,6 +32,18 @@ export default function AiReviewCard({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          {onOpenTimeline && (
+            <button
+              type="button"
+              onClick={onOpenTimeline}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-xl border text-xs font-medium cursor-pointer transition hover:opacity-85"
+              style={{ backgroundColor: 'var(--desk-card-soft)', borderColor: 'var(--desk-border)', color: 'var(--desk-text)' }}
+              title="打开每日时间轴全景复盘"
+            >
+              <Clock className="w-3 h-3" style={{ color: 'var(--desk-accent-strong)' }} />
+              <span>今日足迹</span>
+            </button>
+          )}
           {!aiConfigured && (
             <button
               type="button"

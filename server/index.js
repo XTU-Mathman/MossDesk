@@ -7,6 +7,10 @@ import { initLogger, writeLog } from './logger.js';
 import { handleSystemRoutes, pruneOldSnapshots } from './routes/system.js';
 import { handleTimetableRoutes } from './routes/timetable.js';
 import { handleAutomationRoutes } from './routes/automation.js';
+import { handleTimelineRoutes } from './routes/timeline.js';
+import { handleAnnotationRoutes } from './routes/annotations.js';
+import { handleWebClipperRoutes } from './routes/webClipper.js';
+import { handleSemanticSearchRoutes } from './routes/semanticSearch.js';
 import { parseZipPreview } from './routes/zipPreview.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -356,6 +360,18 @@ export function createMossServer() {
         return;
       }
       if (await handleAutomationRoutes({ req, res, pathname, method, db, dbPath, dataDir, sendJson, readJsonBody })) {
+        return;
+      }
+      if (await handleTimelineRoutes({ req, res, pathname, method, url: urlObj, db, dataDir, sendJson, readJsonBody })) {
+        return;
+      }
+      if (await handleAnnotationRoutes({ req, res, pathname, method, db, dataDir, sendJson, readJsonBody })) {
+        return;
+      }
+      if (await handleWebClipperRoutes({ req, res, pathname, method, db, dataDir, sendJson, readJsonBody })) {
+        return;
+      }
+      if (await handleSemanticSearchRoutes({ req, res, pathname, method, db, dataDir, sendJson, readJsonBody })) {
         return;
       }
 

@@ -33,6 +33,7 @@ const loadSettingsModal = () => import('./components/SettingsModal.jsx');
 const loadSearchModal = () => import('./components/SearchModal.jsx');
 const loadOnboardingModal = () => import('./components/OnboardingModal.jsx');
 const loadAutomationModal = () => import('./components/AutomationModal.jsx');
+const loadDailyTimelineModal = () => import('./components/DailyTimelineModal.jsx');
 
 const FileVaultView = lazy(loadFileVault);
 const BookshelfView = lazy(loadBookshelf);
@@ -47,6 +48,7 @@ const SettingsModal = lazy(loadSettingsModal);
 const SearchModal = lazy(loadSearchModal);
 const OnboardingModal = lazy(loadOnboardingModal);
 const AutomationModal = lazy(loadAutomationModal);
+const DailyTimelineModal = lazy(loadDailyTimelineModal);
 
 export default function App() {
   const [loading, setLoading] = useState(true);
@@ -68,8 +70,12 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState('ai');
   const [searchOpen, setSearchOpen] = useState(false);
+  const [searchMode, setSearchMode] = useState('quick');
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [automationOpen, setAutomationOpen] = useState(false);
+  const [timelineOpen, setTimelineOpen] = useState(false);
+  const [pendingPdfPageJump, setPendingPdfPageJump] = useState(null);
+  const [clipperSignal, setClipperSignal] = useState(0);
 
   const [uploading, setUploading] = useState(false);
   const [backingUp, setBackingUp] = useState(false);
@@ -1098,6 +1104,10 @@ export default function App() {
                 }}
                 initialNoteJump={pendingNoteJump}
                 onClearInitialNoteJump={() => setPendingNoteJump(null)}
+                onOpenSemanticSearch={() => { setSearchMode('semantic'); setSearchOpen(true); }}
+                pendingPdfPageJump={pendingPdfPageJump}
+                onClearPendingPdfPageJump={() => setPendingPdfPageJump(null)}
+                openClipperSignal={clipperSignal}
                 notes={data.notes}
                 selectedNoteFolder={selectedFolder}
                 onSelectNoteFolder={setSelectedFolder}
@@ -1222,6 +1232,7 @@ export default function App() {
                     onRegenerate={handleGenerateReview}
                     onOpenChat={() => { setAiDrawerMode('chat'); setAiDrawerOpen(true); }}
                     onOpenSettings={() => { setSettingsTab('ai'); setSettingsOpen(true); }}
+                    onOpenTimeline={() => setTimelineOpen(true)}
                   />
                 </div>
               </section>
@@ -1285,14 +1296,21 @@ export default function App() {
 
       <SearchModal
         open={searchOpen}
+        initialMode={searchMode}
         tasks={data.tasks}
         books={data.books || []}
         files={data.files}
         notes={data.notes}
-        onClose={() => setSearchOpen(false)}
+        onClose={() => { setSearchOpen(false); setSearchMode('quick'); }}
         onJumpTask={(t) => { setFocusDate(t.due_date); setActiveTab('tasks'); }}
         onJumpBook={() => setActiveTab('bookshelf')}
-        onJumpFile={(f) => { setActiveTab('files'); setPreviewFile(f); }}
+        onJumpFile={(f, pageNum = 1) => {
+          setActiveTab('files');
+          setPreviewFile(f);
+          if (pageNum && (f.category === 'pdf' || /\.pdf$/i.test(f.original_name || ''))) {
+            setPendingPdfPageJump({ file: f, pageNum, ts: Date.now() });
+          }
+        }}
         onJumpNote={(n) => {
           setSelectedFolder(n.folder || '全部');
           setPendingNoteJump({ id: n.id, folder: n.folder || '全部', ts: Date.now() });
@@ -1302,9 +1320,25 @@ export default function App() {
           if (cmd.startsWith('tab:')) setActiveTab(cmd.slice(4));
           else if (cmd.startsWith('settings:')) { setSettingsTab(cmd.slice(9)); setSettingsOpen(true); }
           else if (cmd === 'ai:chat') { setAiDrawerMode('chat'); setAiDrawerOpen(true); }
+          else if (cmd === 'modal:timeline') setTimelineOpen(true);
+          else if (cmd === 'modal:automation') setAutomationOpen(true);
+          else if (cmd === 'modal:clipper') { setActiveTab('files'); setClipperSignal((s) => s + 1); }
           else if (cmd === 'backup:now') handleBackupNow();
           else if (cmd.startsWith('theme:')) handleChangeTheme(cmd.slice(6));
         }}
+      />
+
+      <DailyTimelineModal
+        open={timelineOpen}
+        initialDate={focusDate || today}
+        onClose={() => setTimelineOpen(false)}
+        onJumpNote={(n) => {
+          setSelectedFolder(n.folder || '全部');
+          setPendingNoteJump({ id: n.id, folder: n.folder || '全部', ts: Date.now() });
+          setActiveTab('files');
+        }}
+        onRefreshAll={() => refreshAll(data?.heatmap?.year, data?.heatmap?.month)}
+        onNotify={showToast}
       />
 
       {quickReaderBook && (
