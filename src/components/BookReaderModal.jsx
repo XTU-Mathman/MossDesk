@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import mermaid from 'mermaid';
+import { renderMermaidNodes } from '../utils/mermaidLoader.js';
 import {
   ArrowLeft,
   Bookmark,
@@ -546,29 +546,12 @@ export default function BookReaderModal({
     return { chars: cleanLen, remainMin };
   }, [totalBookChars, rawText, progressPct]);
 
-  // Render Mermaid diagrams whenever Markdown HTML updates
+  // Render Mermaid diagrams on demand whenever Markdown HTML actually contains .mermaid blocks
   useEffect(() => {
     if (isPdf || isEpub || renderMode !== 'markdown' || !contentArticleRef.current) return;
     const nodes = contentArticleRef.current.querySelectorAll('.mermaid');
     if (!nodes.length) return;
-    try {
-      mermaid.initialize({
-        startOnLoad: false,
-        securityLevel: 'loose',
-        theme: readerTheme === 'night' ? 'dark' : 'neutral',
-      });
-      // Reset data-processed so theme switch re-renders cleanly
-      nodes.forEach((n) => {
-        const src = n.getAttribute('data-mermaid-src');
-        if (src) {
-          n.removeAttribute('data-processed');
-          n.textContent = src;
-        }
-      });
-      mermaid.run({ nodes: Array.from(nodes) }).catch(() => {});
-    } catch {
-      // ignore mermaid parse errors
-    }
+    renderMermaidNodes(nodes, readerTheme === 'night' ? 'dark' : 'neutral');
   }, [rendered.html, readerTheme, isPdf, isEpub, renderMode]);
 
   // Feature #8: Persistent inline colored highlights for saved notes in MD / TXT / EPUB
@@ -1289,29 +1272,13 @@ export default function BookReaderModal({
     }
   };
 
-  // Render Mermaid inside StudyCard modal whenever studyResult updates
+  // Render Mermaid on demand inside StudyCard modal whenever studyResult updates
   useEffect(() => {
     if (!studyModalOpen || !studyResult?.markdown || !studyBodyRef.current) return;
     const nodes = studyBodyRef.current.querySelectorAll('.mermaid');
     if (!nodes.length) return;
     const t = setTimeout(() => {
-      try {
-        mermaid.initialize({
-          startOnLoad: false,
-          securityLevel: 'loose',
-          theme: readerTheme === 'night' ? 'dark' : 'neutral',
-        });
-        nodes.forEach((n) => {
-          const src = n.getAttribute('data-mermaid-src');
-          if (src) {
-            n.removeAttribute('data-processed');
-            n.textContent = src;
-          }
-        });
-        mermaid.run({ nodes: Array.from(nodes) }).catch(() => {});
-      } catch {
-        // ignore
-      }
+      renderMermaidNodes(nodes, readerTheme === 'night' ? 'dark' : 'neutral');
     }, 60);
     return () => clearTimeout(t);
   }, [studyModalOpen, studyResult, readerTheme]);

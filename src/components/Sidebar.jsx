@@ -23,6 +23,7 @@ import {
   Timer,
   CalendarDays,
   Workflow,
+  Trophy,
   PanelLeftClose,
   PanelLeftOpen,
 } from 'lucide-react';
@@ -65,6 +66,7 @@ export default function Sidebar({
   timetableEntries = [],
   settings = {},
   onOpenAutomation,
+  onOpenAchievements,
 }) {
   const [now, setNow] = useState(() => new Date());
   const [calYear, setCalYear] = useState(() => Number(today.slice(0, 4)));
@@ -350,6 +352,15 @@ export default function Sidebar({
             title={sidebarCollapsed ? '展开侧边信息栏' : '收起侧边栏（极简沉浸模式）'}
           >
             {sidebarCollapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
+          </button>
+          <button
+            type="button"
+            onClick={onOpenAchievements}
+            className="w-9 h-9 rounded-xl flex items-center justify-center transition cursor-pointer hover:opacity-80"
+            style={{ color: 'var(--desk-muted)' }}
+            title="学习成就勋章 & 月度/年度报告"
+          >
+            <Trophy className="w-4 h-4" />
           </button>
           <button
             type="button"

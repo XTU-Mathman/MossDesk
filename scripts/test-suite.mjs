@@ -96,8 +96,114 @@ try {
   assert.equal(logRes.status, 200);
   assert.ok(logRes.text.includes('MossDesk Diagnostic Report'));
 
-  console.log('[PASS] MossDesk Regression Test Suite: All 6 suites passed!');
+  // 7. University Timetable CRUD & Local Automation Presets
+  const ttCreate = await req('/api/timetable', {
+    method: 'POST',
+    body: JSON.stringify({
+      title: '数学物理方程',
+      teacher: '张教授',
+      location: '逸夫楼 302',
+      day_of_week: 2,
+      start_period: 1,
+      end_period: 2,
+      start_week: 1,
+      end_week: 16,
+      week_type: 'all',
+      kind: 'course',
+    }),
+  });
+  assert.equal(ttCreate.status, 201);
+  const ttId = ttCreate.json.entry.id;
+  const ttList = await req('/api/timetable');
+  assert.equal(ttList.status, 200);
+  assert.ok(ttList.json.entries.some((e) => e.id === ttId));
+  const ttDel = await req(`/api/timetable/${ttId}`, { method: 'DELETE' });
+  assert.equal(ttDel.status, 200);
+
+  const autoList = await req('/api/automations');
+  assert.equal(autoList.status, 200);
+  assert.ok(Array.isArray(autoList.json.rules));
+
+  // 8. Daily Timeline Aggregation & AI Review Fallback + Save to KB
+  const today = boot.json.today;
+  const tlRes = await req(`/api/timeline?date=${today}`);
+  assert.equal(tlRes.status, 200);
+  assert.ok(tlRes.json.summary.focusMinutes >= 25);
+  assert.ok(tlRes.json.summary.tasksDone >= 1);
+  const tlRev = await req('/api/timeline/ai-review', {
+    method: 'POST',
+    body: JSON.stringify({ date: today, saveToKb: true }),
+  });
+  assert.equal(tlRev.status, 200);
+  assert.ok(typeof tlRev.json.reviewMd === 'string' && tlRev.json.reviewMd.length > 0);
+  assert.ok(tlRev.json.note && tlRev.json.note.id > 0);
+
+  // 9. PDF Annotations CRUD & Export + Web Clipper SSRF Guard + Semantic Search & RAG
+  const upPdf = await fetch(`${base}/api/files`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/pdf',
+      'x-filename': encodeURIComponent('ci-sample.pdf'),
+      'x-module': encodeURIComponent('科研'),
+      'x-category': 'pdf',
+    },
+    body: Buffer.from('%PDF-1.4\n%%EOF'),
+  });
+  assert.equal(upPdf.status, 201);
+  const pdfFile = (await upPdf.json()).file;
+  const annCreate = await req(`/api/files/${pdfFile.id}/annotations`, {
+    method: 'POST',
+    body: JSON.stringify({
+      page_num: 3,
+      color: 'amber',
+      quote: 'Transformer uses self-attention mechanism',
+      note: 'CI 批注验证',
+      rects: [{ x: 0.1, y: 0.2, w: 0.4, h: 0.03 }],
+    }),
+  });
+  assert.equal(annCreate.status, 201);
+  const annId = annCreate.json.annotation.id;
+  const annExp = await req(`/api/files/${pdfFile.id}/annotations/export-note`, { method: 'POST', body: '{}' });
+  assert.equal(annExp.status, 201);
+  assert.ok(annExp.json.note.content.includes('第 3 页'));
+  const annDel = await req(`/api/file-annotations/${annId}`, { method: 'DELETE' });
+  assert.equal(annDel.status, 200);
+
+  const ssrfRes = await req('/api/clip-url', {
+    method: 'POST',
+    body: JSON.stringify({ url: 'http://127.0.0.1:9999/private' }),
+  });
+  assert.equal(ssrfRes.status, 400);
+
+  const semRes = await req('/api/search/semantic', {
+    method: 'POST',
+    body: JSON.stringify({ query: 'Transformer 注意力机制', scope: 'all', withAiAnswer: true }),
+  });
+  assert.equal(semRes.status, 200);
+  assert.ok(Array.isArray(semRes.json.results) && semRes.json.results.length >= 1);
+
+  // 10. Achievements & Monthly/Yearly Visual Report API
+  const achYear = await req(`/api/achievements/report?scope=year&year=${today.slice(0, 4)}`);
+  assert.equal(achYear.status, 200);
+  assert.equal(achYear.json.badges.length, 16);
+  assert.equal(achYear.json.hourlyMinutes.length, 24);
+  assert.equal(achYear.json.trend.length, 12);
+  assert.ok(achYear.json.summary.focusMinutes >= 25);
+  assert.ok(achYear.json.summary.longestStreak >= 1);
+  assert.ok(achYear.json.badges.some((b) => b.id === 'focus_first' && b.unlocked));
+
+  const achMonth = await req(`/api/achievements/report?scope=month&year=${today.slice(0, 4)}&month=${Number(today.slice(5, 7))}`);
+  assert.equal(achMonth.status, 200);
+  assert.ok(achMonth.json.trend.length >= 28 && achMonth.json.trend.length <= 31);
+
+  const achAll = await req('/api/achievements/report?scope=all');
+  assert.equal(achAll.status, 200);
+  assert.equal(achAll.json.periodLabel, '全部累计');
+
+  console.log('[PASS] MossDesk Regression Test Suite: All 10 suites passed!');
 } finally {
   await srv.close();
-  fs.rmSync(tmpDir, { recursive: true, force: true });
+  try {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  } catch { /* ignore Windows SQLite handle release race */ }
 }

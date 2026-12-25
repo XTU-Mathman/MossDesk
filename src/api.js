@@ -382,6 +382,15 @@ export const api = {
 
   // Local Semantic Vector Search & Cross-Vault AI RAG (#10)
   semanticSearch: (payload) => request('/api/search/semantic', { method: 'POST', body: JSON.stringify(payload) }),
+
+  // Achievements & Annual/Monthly Visual Report (#14)
+  getAchievementsReport: ({ scope = 'year', year = '', month = '' } = {}) => {
+    const qs = new URLSearchParams();
+    if (scope) qs.set('scope', scope);
+    if (year) qs.set('year', String(year));
+    if (month) qs.set('month', String(month));
+    return request(`/api/achievements/report?${qs.toString()}`);
+  },
   translateText: (textOrPayload, direction = 'auto') => {
     const payload = typeof textOrPayload === 'string'
       ? { text: textOrPayload, direction }

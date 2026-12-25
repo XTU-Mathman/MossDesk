@@ -58,6 +58,7 @@ export default function SearchModal({
 
     const quickCommands = [
       { id: 'cmd-semantic', group: '快捷指令', icon: '🧠', title: '跨库语义搜索 & AI 问答 (RAG)', hint: 'AI', keywords: 'semantic rag vector 语义 搜索 问答 知识库', run: () => { setMode('semantic'); setTimeout(() => semInputRef.current?.focus(), 30); } },
+      { id: 'cmd-achievements', group: '快捷指令', icon: '🏆', title: '查看学习成就勋章 & 月度/年度长图报告', hint: '报告', keywords: 'achievement badge report poster 成就 勋章 报告 长图 年度 月度', run: () => onRunCommand?.('modal:achievements') },
       { id: 'cmd-timeline', group: '快捷指令', icon: '🕒', title: '打开今日时间轴全景复盘', hint: '复盘', keywords: 'timeline daily review 时间轴 足迹 日复盘', run: () => onRunCommand?.('modal:timeline') },
       { id: 'cmd-clipper', group: '快捷指令', icon: '🌐', title: '网页一键剪藏 (Web Clipper)', hint: '剪藏', keywords: 'clip web url clipper 网页 剪藏 文章', run: () => onRunCommand?.('modal:clipper') },
       { id: 'cmd-timetable', group: '快捷指令', icon: '📅', title: '打开大学课表 / 固定日程周视图', hint: '板块', keywords: 'timetable schedule 课表 课程表 日程', run: () => onRunCommand?.('tab:timetable') },

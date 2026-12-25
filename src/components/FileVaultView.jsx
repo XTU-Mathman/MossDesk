@@ -94,6 +94,7 @@ import {
 import { api } from '../api.js';
 import { MODULES, formatBytes } from '../constants.js';
 import { looksLikeMarkdownOrLatex, renderMarkdownWithLatex } from '../utils/renderMarkdown.js';
+import { renderMermaidNodes } from '../utils/mermaidLoader.js';
 import { confirmDelete } from '../utils/confirmDialog.js';
 
 const PdfAnnotatorPane = lazy(() => import('./PdfAnnotatorPane.jsx'));
@@ -956,6 +957,16 @@ export default function FileVaultView({
     if (!looksLikeMarkdownOrLatex(fullPreviewFile.original_name, fullPreviewText)) return '';
     return renderMarkdownWithLatex(fullPreviewText).html;
   }, [fullPreviewFile, fullRawTextMode, fullPreviewText]);
+
+  // Dynamically load Mermaid ONLY if rendered notes or preview actually contain .mermaid blocks
+  useEffect(() => {
+    if (vaultMode !== 'notes' && !fullPreviewMarkdownHtml) return undefined;
+    const t = setTimeout(() => {
+      const nodes = document.querySelectorAll('.mermaid');
+      if (nodes.length > 0) renderMermaidNodes(nodes, 'neutral');
+    }, 80);
+    return () => clearTimeout(t);
+  }, [vaultMode, renderedNoteHtml, fullPreviewMarkdownHtml]);
 
   const renderIcon = (f) => {
     const k = getFileKind(f);

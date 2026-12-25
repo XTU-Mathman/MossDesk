@@ -2,6 +2,18 @@
 
 All notable changes to **MossDesk** are documented in this file.
 
+## [1.3.1] - 2026-12-25 — Achievements & Visual Report Poster, On-Demand Mermaid Loading & E2E Automation
+
+### 1. Learning Achievements & Monthly/Yearly Visual Report (`AchievementsReportModal`)
+- **Cross-Module Aggregation Engine (`server/routes/achievements.js`)**: Added `GET /api/achievements/report?scope=month|year|all&year=YYYY&month=MM` aggregating local-timezone study activity across Focus Sessions, Tasks, Books & Book Notes, Online Courses, English Learning (vocab, essays, study logs), Knowledge Base Notes, Files, and PDF Annotations — returning KPIs, active/current/longest streaks, 24-hour golden focus window & persona, monthly/daily trend series, focus category breakdown, Level/XP progression, and **16 tiered achievement badges** (`bronze` / `silver` / `gold` / `legend`).
+- **100% Offline Retina Canvas Poster Generator (`src/utils/posterGenerator.js`)**: Zero-dependency HTML5 `<canvas>` renderer generating crisp `1080 × 1820` PNG shareable growth posters with **3 visual themes** (`抹茶森系`, `暗夜星海`, `暖纸书卷`), optional custom signature, one-click PNG download, and clipboard image copy.
+- **Accessible Entry Points**: Added a dedicated left-rail Trophy button (`Sidebar.jsx`), `Ctrl+K` quick command (`SearchModal.jsx`), and lazy-loaded `src/components/AchievementsReportModal.jsx`.
+
+### 2. Frontend Bundle Optimization & Zero-Dependency Headless E2E Suite
+- **True On-Demand Mermaid Dynamic Loading (`src/utils/mermaidLoader.js`)**: Replaced static `import mermaid from 'mermaid'` in `BookReaderModal.jsx` and `CourseAiSuitePanel.jsx` (and wired on-demand rendering into `FileVaultView.jsx`) so `mermaid`, `elk`, and `cytoscape` (~2 MB+ chunks) are **never downloaded unless a note or AI card actually contains Mermaid blocks**.
+- **Clean Chunk Splitting & Smaller `renderMarkdown`**: Moved `WALLPAPER_PRESETS` to `src/constants.js` (eliminating Vite's `SettingsModal.jsx` mixed-import warning), switched `renderMarkdown.js` to `highlight.js/lib/core` with 16 registered languages (including `latex`), and added `manualChunks` in `vite.config.js` (`react-vendor`, `icons-vendor`, `katex-vendor`, `markdown-vendor`).
+- **Expanded API Regression Suites (6 → 10) & Headless Chromium E2E (`scripts/e2e-suite.mjs`)**: Added Suites 7–10 to `scripts/test-suite.mjs` covering Timetable/Automation, Daily Timeline, PDF Annotations/Web Clipper SSRF/Semantic Search, and Achievements API; added zero-dependency Node 24 WebSocket + CDP headless browser E2E suite (`npm run test:e2e`) integrated into `.github/workflows/ci.yml` — asserting 0 console/page errors, all 8 tab navigations, **zero eager loading of mermaid/elk/cytoscape**, SearchModal dual-mode, 16 badges + `1080 × 1820` PNG poster generation, and DailyTimelineModal rendering.
+
 ## [1.3.0] - 2026-12-23 — Daily Timeline, PDF Highlighter & Annotations, Web Clipper & Local Semantic AI RAG
 
 ### 1. Daily Timeline & Panoramic Review (`DailyTimelineModal`)

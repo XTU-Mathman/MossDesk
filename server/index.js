@@ -11,6 +11,7 @@ import { handleTimelineRoutes } from './routes/timeline.js';
 import { handleAnnotationRoutes } from './routes/annotations.js';
 import { handleWebClipperRoutes } from './routes/webClipper.js';
 import { handleSemanticSearchRoutes } from './routes/semanticSearch.js';
+import { handleAchievementsRoutes } from './routes/achievements.js';
 import { parseZipPreview } from './routes/zipPreview.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -372,6 +373,9 @@ export function createMossServer() {
         return;
       }
       if (await handleSemanticSearchRoutes({ req, res, pathname, method, db, dataDir, sendJson, readJsonBody })) {
+        return;
+      }
+      if (await handleAchievementsRoutes({ res, pathname, method, url: urlObj, db, sendJson })) {
         return;
       }
 

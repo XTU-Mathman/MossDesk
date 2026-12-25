@@ -1,6 +1,6 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from './api.js';
-import { MODULES, MODULE_MAP, getWeekBounds, shiftDateStr } from './constants.js';
+import { MODULES, MODULE_MAP, WALLPAPER_PRESETS, getWeekBounds, shiftDateStr } from './constants.js';
 import TitleBar from './components/TitleBar.jsx';
 import Sidebar from './components/Sidebar.jsx';
 import HeroBanner from './components/HeroBanner.jsx';
@@ -17,7 +17,6 @@ import AiReviewCard from './components/AiReviewCard.jsx';
 import ErrorBoundary from './components/ErrorBoundary.jsx';
 import ConfirmModal from './components/ConfirmModal.jsx';
 import ShortcutsModal from './components/ShortcutsModal.jsx';
-import { WALLPAPER_PRESETS } from './components/SettingsModal.jsx';
 
 // #8 Route-level React.lazy code splitting + background idle preloading for 0ms tab switch
 const loadFileVault = () => import('./components/FileVaultView.jsx');
@@ -34,6 +33,7 @@ const loadSearchModal = () => import('./components/SearchModal.jsx');
 const loadOnboardingModal = () => import('./components/OnboardingModal.jsx');
 const loadAutomationModal = () => import('./components/AutomationModal.jsx');
 const loadDailyTimelineModal = () => import('./components/DailyTimelineModal.jsx');
+const loadAchievementsModal = () => import('./components/AchievementsReportModal.jsx');
 
 const FileVaultView = lazy(loadFileVault);
 const BookshelfView = lazy(loadBookshelf);
@@ -49,6 +49,7 @@ const SearchModal = lazy(loadSearchModal);
 const OnboardingModal = lazy(loadOnboardingModal);
 const AutomationModal = lazy(loadAutomationModal);
 const DailyTimelineModal = lazy(loadDailyTimelineModal);
+const AchievementsReportModal = lazy(loadAchievementsModal);
 
 export default function App() {
   const [loading, setLoading] = useState(true);
@@ -74,6 +75,7 @@ export default function App() {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [automationOpen, setAutomationOpen] = useState(false);
   const [timelineOpen, setTimelineOpen] = useState(false);
+  const [achievementsOpen, setAchievementsOpen] = useState(false);
   const [pendingPdfPageJump, setPendingPdfPageJump] = useState(null);
   const [clipperSignal, setClipperSignal] = useState(0);
 
@@ -921,6 +923,7 @@ export default function App() {
           timetableEntries={data.timetableEntries || []}
           settings={data.settings || {}}
           onOpenAutomation={() => setAutomationOpen(true)}
+          onOpenAchievements={() => setAchievementsOpen(true)}
         />
 
         <main
@@ -1238,12 +1241,6 @@ export default function App() {
               </section>
               )}
             </div>
-          <AutomationModal
-        open={automationOpen}
-        onClose={() => setAutomationOpen(false)}
-        onRefreshAll={() => refreshAll(data?.heatmap?.year, data?.heatmap?.month)}
-        onNotify={showToast}
-      />
       </Suspense>
           </ErrorBoundary>
         </main>
@@ -1321,6 +1318,7 @@ export default function App() {
           else if (cmd.startsWith('settings:')) { setSettingsTab(cmd.slice(9)); setSettingsOpen(true); }
           else if (cmd === 'ai:chat') { setAiDrawerMode('chat'); setAiDrawerOpen(true); }
           else if (cmd === 'modal:timeline') setTimelineOpen(true);
+          else if (cmd === 'modal:achievements') setAchievementsOpen(true);
           else if (cmd === 'modal:automation') setAutomationOpen(true);
           else if (cmd === 'modal:clipper') { setActiveTab('files'); setClipperSignal((s) => s + 1); }
           else if (cmd === 'backup:now') handleBackupNow();
@@ -1372,6 +1370,11 @@ export default function App() {
         open={automationOpen}
         onClose={() => setAutomationOpen(false)}
         onRefreshAll={() => refreshAll(data?.heatmap?.year, data?.heatmap?.month)}
+        onNotify={showToast}
+      />
+      <AchievementsReportModal
+        open={achievementsOpen}
+        onClose={() => setAchievementsOpen(false)}
         onNotify={showToast}
       />
       </Suspense>

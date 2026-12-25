@@ -19,7 +19,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import mermaid from 'mermaid';
+import { renderMermaidToSvg } from '../utils/mermaidLoader.js';
 import { api } from '../api.js';
 import { renderMarkdownWithLatex } from '../utils/renderMarkdown.js';
 
@@ -79,26 +79,16 @@ export default function CourseAiSuitePanel({
   const subInputRef = useRef(null);
   const lastTriggerIdRef = useRef(0);
 
-  // Render Mermaid diagram when mindmap tool produces mermaidCode
+  // Render Mermaid diagram on demand when mindmap tool produces mermaidCode
   useEffect(() => {
     let alive = true;
     if (!toolResult?.mermaidCode) {
       setMermaidSvg('');
       return () => { alive = false; };
     }
-    try {
-      mermaid.initialize({ startOnLoad: false, theme: 'neutral', securityLevel: 'loose' });
-      const id = `course-mm-${Date.now()}`;
-      mermaid.render(id, toolResult.mermaidCode)
-        .then(({ svg }) => {
-          if (alive) setMermaidSvg(svg);
-        })
-        .catch(() => {
-          if (alive) setMermaidSvg('');
-        });
-    } catch {
-      setMermaidSvg('');
-    }
+    renderMermaidToSvg(toolResult.mermaidCode, 'neutral').then((svg) => {
+      if (alive) setMermaidSvg(svg);
+    });
     return () => { alive = false; };
   }, [toolResult?.mermaidCode]);
 

@@ -1,8 +1,8 @@
-# MossDesk v1.3.0 — 本地优先 · 高颜值个人 AI 学习与科研桌面工作台
+# MossDesk v1.3.1 — 本地优先 · 高颜值个人 AI 学习与科研桌面工作台
 
 > **100% 本地数据主权 · 零强制云订阅 · 自带 AI Key（BYOK）· 开箱即用的全链路个人成长操作系统**
 
-[![Version](https://img.shields.io/badge/version-v1.3.0-5e8b49?style=flat-square)](https://github.com/XTU-Mathman/MossDesk/releases/tag/v1.3.0)
+[![Version](https://img.shields.io/badge/version-v1.3.1-5e8b49?style=flat-square)](https://github.com/XTU-Mathman/MossDesk/releases/tag/v1.3.1)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](./LICENSE)
 [![Electron](https://img.shields.io/badge/Electron-45-47848F?style=flat-square&logo=electron&logoColor=white)](https://www.electronjs.org/)
 [![React](https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=black)](https://react.dev/)
@@ -55,6 +55,8 @@
 ### 🎨 9. 极致桌面美学与性能工程
 - **7 套结构差异化皮肤**：抹茶森系 / 暖纸书卷 / 暗夜森林 / 液态玻璃 / 复古手账 / 赛博终端 / 水墨宣纸。
 - **深度视觉自定义**：本地壁纸上传 + 显色/高斯模糊调节、主题强调色调色盘、5 套全局字体包、90%–110% 界面缩放、昼夜自动换肤、Windows / macOS 窗口控制按钮切换与 Windows 11 原生 Mica 半透明。
+- **学习成就勋章 & 月度/年度可视化长图报告**：左侧导航栏奖杯入口与 `Ctrl+K` 快捷唤起，汇聚全模块成长数据与 **16 枚分级成就勋章**，展示 24 小时黄金高效时段画像、等级 XP 与趋势柱图，支持 3 套海报主题离线生成 `1080 × 1820` 高清分享长图 PNG（一键下载/复制）。
+- **极速按需加载与 E2E 保障**：Mermaid / ELK / Cytoscape 图表引擎改为真正按需动态加载（启动与常规切换零下载），`highlight.js/lib/core` 精简语言注册 + `manualChunks` 清晰分包，配套 10 套 API 回归测试与零依赖无头 Chromium E2E 自动化测试（`npm run test:e2e`）。
 - **极速桌面体验**：`Ctrl+K` Raycast 风格快捷命令面板、Keep-Alive 0ms 秒切板块、系统托盘常驻、启动闪屏、原生系统通知、每日自动本地快照（14 份滚动保留）与全局防白屏 ErrorBoundary。
 
 ---
@@ -63,8 +65,8 @@
 
 ### 方式一：直接下载 Windows 正式版安装包（推荐）
 前往 [GitHub Releases](https://github.com/XTU-Mathman/MossDesk/releases/latest) 下载：
-- `MossDesk Setup 1.3.0.exe`（标准安装程序，自动创建桌面快捷方式）
-- `MossDesk 1.3.0.exe`（免安装绿色便携版，双击即用）
+- `MossDesk Setup 1.3.1.exe`（标准安装程序，自动创建桌面快捷方式）
+- `MossDesk 1.3.1.exe`（免安装绿色便携版，双击即用）
 
 ### 方式二：源码运行 / 自行打包（开发者）
 环境要求：**Node.js >= 24**（内置 `node:sqlite`，零 C++ 原生编译依赖）

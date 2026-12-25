@@ -1,15 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { X, Sparkles, ShieldCheck, Download, CheckCircle2, AlertCircle, Eye, EyeOff, Palette, Upload, Trash2, Sun, Moon, Type } from 'lucide-react';
-import { AI_PRESETS, THEMES, formatBytes } from '../constants.js';
+import { AI_PRESETS, THEMES, WALLPAPER_PRESETS, formatBytes } from '../constants.js';
 
-export const WALLPAPER_PRESETS = [
-  { id: 'none', label: '关闭壁纸', css: '' },
-  { id: 'aurora-mist', label: '极光晨雾', css: 'linear-gradient(135deg, #c7d2fe 0%, #a7f3d0 48%, #fbcfe8 100%)' },
-  { id: 'matcha-hills', label: '抹茶山岚', css: 'linear-gradient(140deg, #dcfce7 0%, #ecfccb 45%, #fef9c3 100%)' },
-  { id: 'midnight-stars', label: '午夜星海', css: 'radial-gradient(circle at 20% 20%, #312e81 0%, #0f172a 55%, #020617 100%)' },
-  { id: 'warm-paper', label: '暖阳纸韵', css: 'linear-gradient(135deg, #fef3c7 0%, #ffedd5 50%, #fce7f3 100%)' },
-  { id: 'morandi-silk', label: '莫兰迪丝绸', css: 'linear-gradient(135deg, #cbd5e1 0%, #d8b4fe 45%, #bae6fd 100%)' },
-];
+export { WALLPAPER_PRESETS };
 
 const FONT_PACKS = [
   { id: 'system', label: '现代无衬线', sample: '清晰利落' },
