@@ -60,7 +60,13 @@ function PdfThumbnail({ pdfDoc, pageNum, isActive, onClick, palette }) {
       { rootMargin: '120px' },
     );
     obs.observe(el);
-    return () => obs.disconnect();
+    return () => {
+      obs.disconnect();
+      if (canvasRef.current) {
+        canvasRef.current.width = 0;
+        canvasRef.current.height = 0;
+      }
+    };
   }, [pdfDoc, pageNum, rendered]);
 
   return (
@@ -103,18 +109,41 @@ function PdfPageCanvas({
   const [snipRect, setSnipRect] = useState(null); // { x1, y1, x2, y2 }
   const draggingRef = useRef(false);
 
-  // Lazy visibility observer so 300-page PDFs stay fast
+  // #3.2 Continuous visibility observer: render near viewport, reclaim GPU canvas backing store when far off-screen
   useEffect(() => {
     const el = hostRef.current;
     if (!el) return;
     const obs = new IntersectionObserver(
       (entries) => {
-        if (entries[0]?.isIntersecting) setVisible(true);
+        const isNear = Boolean(entries[0]?.isIntersecting);
+        setVisible(isNear);
+        if (!isNear) {
+          if (renderTaskRef.current) {
+            try { renderTaskRef.current.cancel(); } catch { /* ignore */ }
+            renderTaskRef.current = null;
+          }
+          if (canvasRef.current) {
+            canvasRef.current.width = 0;
+            canvasRef.current.height = 0;
+          }
+          if (textLayerRef.current) {
+            textLayerRef.current.innerHTML = '';
+          }
+        }
       },
-      { rootMargin: '500px 0px' },
+      { rootMargin: '900px 0px' },
     );
     obs.observe(el);
-    return () => obs.disconnect();
+    return () => {
+      obs.disconnect();
+      if (renderTaskRef.current) {
+        try { renderTaskRef.current.cancel(); } catch { /* ignore */ }
+      }
+      if (canvasRef.current) {
+        canvasRef.current.width = 0;
+        canvasRef.current.height = 0;
+      }
+    };
   }, []);
 
   // Render canvas + TextLayer whenever page becomes visible or scale changes

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Brain, CheckCircle2, Loader2, Plus, RefreshCw, Sparkles, Trash2, X } from 'lucide-react';
 import { api } from '../api.js';
 import { renderMarkdownWithLatex } from '../utils/renderMarkdown.js';
+import { Badge, Button, EmptyState, ModalShell, SkeletonList } from './ui/index.jsx';
 
 export default function MistakesHubModal({ open, onClose, onNotify }) {
   const [data, setData] = useState({ items: [], stats: {}, weakTags: [], subjects: [] });
@@ -105,53 +106,25 @@ export default function MistakesHubModal({ open, onClose, onNotify }) {
   const unsyncedTotal = (stats.unsyncedCourses || 0) + (stats.unsyncedEnglish || 0);
 
   return (
-    <div
-      className="fixed inset-0 z-[72] bg-black/45 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5"
-      onClick={(e) => { if (e.target === e.currentTarget) onClose?.(); }}
+    <ModalShell
+      open={open}
+      onClose={onClose}
+      icon={<Brain className="w-5 h-5" />}
+      title="AI 错题本与薄弱点复盘中心"
+      subtitle="汇总课程错题、英语高频易错词与手动错题 · SM-2 间隔重复 + AI 同类变式题"
+      headerRight={(
+        <>
+          <Button variant="secondary" disabled={syncing} onClick={handleSync}>
+            <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
+            同步错题{unsyncedTotal > 0 ? ` (${unsyncedTotal})` : ''}
+          </Button>
+          <Button variant="primary" onClick={() => setShowAdd((v) => !v)}>
+            <Plus className="w-3.5 h-3.5" />
+            录入错题
+          </Button>
+        </>
+      )}
     >
-      <div
-        className="w-full max-w-5xl max-h-[88vh] rounded-3xl border shadow-2xl flex flex-col overflow-hidden"
-        style={{ backgroundColor: 'var(--desk-card)', borderColor: 'var(--desk-border)', color: 'var(--desk-text)' }}
-      >
-        {/* Header */}
-        <div className="px-5 py-3.5 border-b flex flex-wrap items-center justify-between gap-2 shrink-0" style={{ borderColor: 'var(--desk-border)' }}>
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-2xl flex items-center justify-center" style={{ backgroundColor: 'var(--desk-accent-soft)', color: 'var(--desk-accent-strong)' }}>
-              <Brain className="w-5 h-5" />
-            </div>
-            <div>
-              <h2 className="text-sm font-bold">AI 错题本与薄弱点复盘中心</h2>
-              <p className="text-[11px]" style={{ color: 'var(--desk-muted)' }}>
-                汇总课程错题、英语高频易错词与手动错题 · SM-2 间隔重复 + AI 同类变式题
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              disabled={syncing}
-              onClick={handleSync}
-              className="px-3 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer inline-flex items-center gap-1"
-              style={{ borderColor: 'var(--desk-border)', backgroundColor: 'var(--desk-rail)' }}
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
-              同步错题{unsyncedTotal > 0 ? ` (${unsyncedTotal})` : ''}
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowAdd((v) => !v)}
-              className="px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer inline-flex items-center gap-1"
-              style={{ backgroundColor: 'var(--desk-accent)', color: 'var(--desk-accent-fg)' }}
-            >
-              <Plus className="w-3.5 h-3.5" />
-              录入错题
-            </button>
-            <button type="button" onClick={onClose} className="w-8 h-8 rounded-xl border flex items-center justify-center cursor-pointer" style={{ borderColor: 'var(--desk-border)', color: 'var(--desk-muted)' }}>
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
 
         {/* KPI + Filter Bar */}
         <div className="px-5 py-2.5 border-b flex flex-wrap items-center justify-between gap-2 shrink-0 text-xs" style={{ borderColor: 'var(--desk-border)', backgroundColor: 'var(--desk-rail)' }}>
@@ -226,11 +199,17 @@ export default function MistakesHubModal({ open, onClose, onNotify }) {
           )}
 
           {loading ? (
-            <div className="py-16 flex justify-center"><Loader2 className="w-6 h-6 animate-spin" style={{ color: 'var(--desk-muted)' }} /></div>
+            <SkeletonList rows={4} height={88} />
           ) : data.items.length === 0 ? (
-            <div className="py-16 text-center text-xs" style={{ color: 'var(--desk-muted)' }}>
-              当前筛选下暂无错题。点击右上角「同步错题」一键导入课程/英语错题，或手动录入新错题。
-            </div>
+            <EmptyState
+              icon="🧠"
+              title="当前筛选下暂无错题"
+              description="一键同步课程错题与英语易错词，或手动录入新错题（支持 LaTeX 公式与 AI 同类变式题）。"
+              actionLabel="录入新错题"
+              onAction={() => setShowAdd(true)}
+              secondaryLabel="同步课程/英语错题"
+              onSecondaryAction={handleSync}
+            />
           ) : (
             <div className="space-y-3">
               {data.items.map((m) => {
@@ -298,7 +277,6 @@ export default function MistakesHubModal({ open, onClose, onNotify }) {
             </div>
           )}
         </div>
-      </div>
-    </div>
+    </ModalShell>
   );
 }

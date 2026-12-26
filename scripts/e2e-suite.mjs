@@ -179,13 +179,33 @@ try {
     }
   });
 
-  // 1. Load production app and verify overview renders cleanly
+  // 1. #3.4 Bundle Budget Gate (dist/assets verification)
+  const assetsDir = path.join(process.cwd(), 'dist', 'assets');
+  const assetFiles = fs.readdirSync(assetsDir);
+  const legacyKatexFonts = assetFiles.filter((f) => /^KaTeX_.*\.(woff|ttf)$/i.test(f));
+  assert.equal(legacyKatexFonts.length, 0, `Legacy KaTeX .woff/.ttf fonts should be stripped, found: ${legacyKatexFonts.length}`);
+  const indexChunk = assetFiles.find((f) => /^index-.*\.js$/i.test(f));
+  const mdChunk = assetFiles.find((f) => /^markdown-vendor-.*\.js$/i.test(f));
+  const indexKb = indexChunk ? Math.round((fs.statSync(path.join(assetsDir, indexChunk)).size / 1024) * 10) / 10 : 0;
+  const mdKb = mdChunk ? Math.round((fs.statSync(path.join(assetsDir, mdChunk)).size / 1024) * 10) / 10 : 0;
+  assert.ok(indexKb > 0 && indexKb <= 240, `index bundle budget exceeded: ${indexKb} KB > 240 KB`);
+  assert.ok(mdKb > 0 && mdKb <= 220, `markdown-vendor budget exceeded: ${mdKb} KB > 220 KB`);
+
+  // 1b. Load production app and measure real startup timing
+  const tNavStart = Date.now();
   await cdp.send('Page.navigate', { url: baseUrl });
   await waitForCondition(
     () => cdp.eval(`Boolean(document.querySelector('nav[aria-label="主导航栏"]'))`),
     'Main sidebar nav rail',
     15000,
   );
+  const timeToSidebarMs = Date.now() - tNavStart;
+  assert.ok(timeToSidebarMs < 8000, `Startup too slow: ${timeToSidebarMs}ms`);
+  const navPerf = await cdp.eval(`(() => {
+    const n = performance.getEntriesByType('navigation')[0];
+    return n ? { dcl: Math.round(n.domContentLoadedEventEnd), load: Math.round(n.loadEventEnd) } : null;
+  })()`);
+  console.log(`[PERF] index=${indexKb}KB markdown=${mdKb}KB legacyKatex=0 sidebar=${timeToSidebarMs}ms dcl=${navPerf?.dcl ?? -1}ms load=${navPerf?.load ?? -1}ms`);
   await cdp.eval(`try { localStorage.setItem('mossdesk_onboarding_seen', '1'); } catch {}`);
   await delay(600);
   const hasErrorBoundary = await cdp.eval(`document.body.innerText.includes('页面遇到了一点小问题')`);

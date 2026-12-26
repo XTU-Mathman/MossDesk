@@ -2,6 +2,28 @@
 
 All notable changes to **MossDesk** are documented in this file.
 
+## [1.5.0] - 2026-12-26 — Unified UI Design Kit, Keep-Alive LRU, KaTeX/PDF Memory Optimization, VirtualList & Perf Budgets
+
+### 1. Unified Design Tokens & UI Component Kit (`src/components/ui/`)
+- **Semantic Design Tokens & Shimmer Skeleton (`src/index.css`)**: Added `--ui-radius-*`, `--ui-motion-*`, `--ui-elev-modal`, and `.ui-skeleton` shimmer keyframes across all 7 skins.
+- **Reusable Primitives (`src/components/ui/index.jsx`)**: Created `ModalShell`, `Button`, `Badge`, `SegmentedTabs`, `EmptyState`, `SkeletonList`, `SkeletonTabView`, and `VirtualList`, adopted across `HealthTrashModal`, `MistakesHubModal`, `GlobalTagsModal`, and `LiteratureModal`.
+
+### 2. Skeleton Loading & Actionable Empty-State CTAs
+- Upgraded `<Suspense>` fallback in `App.jsx` to `SkeletonTabView` and replaced plain loading spinners/empty text in the 4 hub modals with `SkeletonList` and actionable `EmptyState` CTAs.
+
+### 3. Bounded Keep-Alive LRU Cache (`src/App.jsx`)
+- Replaced unbounded `visitedTabs` retention with an ordered `tabLru` (`MAX_KEEP_ALIVE_TABS = 4`), keeping instant 0ms switching for hot tabs while automatically evicting older heavy tabs (video players, PDF readers, large trees) to cap long-session RAM usage.
+
+### 4. KaTeX Font Stripping & Off-Screen PDF Canvas Reclamation
+- **Zero Legacy KaTeX Fonts (`vite.config.js`)**: Added `stripLegacyKatexFonts()` plugin rewriting KaTeX CSS to `.woff2` only and removing 40 redundant `.woff`/`.ttf` font files (**saving ~798 KB** in `dist/assets/` and desktop installers; `katex-vendor.css` trimmed `30.25 kB` → `27.68 kB`).
+- **Continuous Off-Screen PDF Canvas Cleanup (`src/components/PdfReaderView.jsx`)**: Upgraded `PdfPageCanvas` `IntersectionObserver` (`rootMargin: 900px`) to cancel pending renders, clear TextLayers, and zero canvas dimensions (`width = height = 0`) when scrolled far off-screen or unmounted, reclaiming GPU backing store memory.
+
+### 5. Zero-Dependency Windowed `VirtualList` (`src/components/ui/VirtualList.jsx`)
+- Implemented smooth `translate3d`-positioned list virtualization (with auto-fallback for small lists), wired into `HealthTrashModal` and `GlobalTagsModal` to sustain 60fps on large datasets.
+
+### 6. E2E Startup Performance Telemetry & Bundle Budget Gate (`scripts/e2e-suite.mjs`)
+- Added automated CI assertions enforcing `legacyKatex === 0`, `index <= 240 KB`, `markdown-vendor <= 220 KB`, and real headless Chromium navigation timing (`[PERF] index=182.5KB markdown=166KB legacyKatex=0 sidebar=2267ms dcl=84ms load=84ms`).
+
 ## [1.4.0] - 2026-12-26 — Global Tag Hub, Mini Zotero Literature Manager, AI Mistake Book & Health/30-Day Unified Trash
 
 ### 1. Global Unified Tag & Cross-Module Relation Hub (`GlobalTagsModal`)

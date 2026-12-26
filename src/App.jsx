@@ -17,6 +17,7 @@ import AiReviewCard from './components/AiReviewCard.jsx';
 import ErrorBoundary from './components/ErrorBoundary.jsx';
 import ConfirmModal from './components/ConfirmModal.jsx';
 import ShortcutsModal from './components/ShortcutsModal.jsx';
+import { SkeletonTabView } from './components/ui/index.jsx';
 
 // #8 Route-level React.lazy code splitting + background idle preloading for 0ms tab switch
 const loadFileVault = () => import('./components/FileVaultView.jsx');
@@ -101,12 +102,22 @@ export default function App() {
   const [wallpaperVersion, setWallpaperVersion] = useState(0);
   const [nowHour, setNowHour] = useState(() => new Date().getHours());
   const [onboardingOpen, setOnboardingOpen] = useState(false);
-  const [visitedTabs, setVisitedTabs] = useState(() => ({ overview: true }));
+  // #3.1 Bounded Keep-Alive LRU cache: keep at most 4 recently used heavy tabs mounted to cap memory usage
+  const MAX_KEEP_ALIVE_TABS = 4;
+  const [tabLru, setTabLru] = useState([]);
+  const visitedTabs = useMemo(() => {
+    const map = { overview: true };
+    tabLru.forEach((k) => { map[k] = true; });
+    return map;
+  }, [tabLru]);
 
-  // Keep visited tabs mounted for instant 0ms tab switching (no remount / no refetch)
   useEffect(() => {
     const key = activeTab === 'goals' ? 'tasks' : (['research', 'reading', 'fitness', 'finance'].includes(activeTab) ? 'overview' : activeTab);
-    setVisitedTabs((prev) => (prev[key] ? prev : { ...prev, [key]: true }));
+    if (key === 'overview') return;
+    setTabLru((prev) => {
+      const next = [key, ...prev.filter((k) => k !== key)];
+      return next.length > MAX_KEEP_ALIVE_TABS ? next.slice(0, MAX_KEEP_ALIVE_TABS) : next;
+    });
   }, [activeTab]);
 
   // #8 Silently warm up all lazy tab chunks after first paint so clicking any tab is instant (0ms)
@@ -951,11 +962,7 @@ export default function App() {
           }`}
         >
           <ErrorBoundary label={breadcrumbMap[activeTab] || '当前视图'} onReset={() => setActiveTab('overview')}>
-          <Suspense fallback={
-            <div className="flex-1 flex items-center justify-center text-xs" style={{ color: 'var(--desk-muted)' }}>
-              正在加载板块...
-            </div>
-          }>
+          <Suspense fallback={<SkeletonTabView />}>
           {activeTab !== 'tasks' && activeTab !== 'goals' && activeTab !== 'files' && activeTab !== 'timetable' && (
             <HeroBanner
               theme={theme}

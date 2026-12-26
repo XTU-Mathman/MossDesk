@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Hash, Loader2, Search, X, ArrowUpRight } from 'lucide-react';
 import { api } from '../api.js';
+import { Badge, EmptyState, ModalShell, SkeletonList, VirtualList } from './ui/index.jsx';
 
 const MODULE_META = {
   tasks: { label: '任务与目标', icon: '✅', color: '#10b981' },
@@ -102,36 +103,14 @@ export default function GlobalTagsModal({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-[72] bg-black/45 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5"
-      onClick={(e) => { if (e.target === e.currentTarget) onClose?.(); }}
+    <ModalShell
+      open={open}
+      onClose={onClose}
+      heightClass="h-[82vh]"
+      icon={<Hash className="w-5 h-5" />}
+      title="全局标签 & 跨模块关系面板"
+      subtitle={`打通任务、资料、知识库笔记、书库、课程、文献与错题本中的 #标签（共 ${tags.length} 个标签）`}
     >
-      <div
-        className="w-full max-w-5xl h-[82vh] rounded-3xl border shadow-2xl flex flex-col overflow-hidden"
-        style={{ backgroundColor: 'var(--desk-card)', borderColor: 'var(--desk-border)', color: 'var(--desk-text)' }}
-      >
-        {/* Header */}
-        <div className="px-5 py-3.5 border-b flex items-center justify-between shrink-0" style={{ borderColor: 'var(--desk-border)' }}>
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-2xl flex items-center justify-center" style={{ backgroundColor: 'var(--desk-accent-soft)', color: 'var(--desk-accent-strong)' }}>
-              <Hash className="w-5 h-5" />
-            </div>
-            <div>
-              <h2 className="text-sm font-bold">全局标签 & 跨模块关系面板</h2>
-              <p className="text-[11px]" style={{ color: 'var(--desk-muted)' }}>
-                打通任务、资料、知识库笔记、书库、课程、文献与错题本中的 #标签（共 {tags.length} 个标签）
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="w-8 h-8 rounded-xl border flex items-center justify-center cursor-pointer hover:opacity-80"
-            style={{ borderColor: 'var(--desk-border)', color: 'var(--desk-muted)' }}
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
 
         {/* Body */}
         <div className="flex-1 min-h-0 flex flex-col md:flex-row">
@@ -149,36 +128,39 @@ export default function GlobalTagsModal({
               />
             </div>
 
-            <div className="flex-1 min-h-0 overflow-y-auto doc-scrollbar space-y-1 pr-1" data-testid="global-tags-list">
+            <div className="flex-1 min-h-0 overflow-y-auto doc-scrollbar pr-1" data-testid="global-tags-list">
               {loading ? (
-                <div className="py-10 flex justify-center"><Loader2 className="w-5 h-5 animate-spin" style={{ color: 'var(--desk-muted)' }} /></div>
+                <SkeletonList rows={6} height={36} />
               ) : filteredTags.length === 0 ? (
-                <div className="py-8 text-center text-xs" style={{ color: 'var(--desk-muted)' }}>
-                  暂无标签，可在笔记/任务中输入 `#标签` 或为文件/文献添加标签
-                </div>
+                <EmptyState
+                  icon="🏷️"
+                  title="暂无匹配标签"
+                  description="可在笔记或任务标题中输入 #标签，或给文件/文献添加标签后自动汇聚。"
+                />
               ) : (
-                filteredTags.map((t) => {
-                  const active = t.tag === selectedTag;
-                  return (
-                    <button
-                      key={t.tag}
-                      type="button"
-                      onClick={() => handleSelectTag(t.tag)}
-                      className="w-full px-2.5 py-2 rounded-xl text-left flex items-center justify-between gap-2 text-xs transition cursor-pointer"
-                      style={active
-                        ? { backgroundColor: 'var(--desk-accent-soft)', color: 'var(--desk-accent-strong)', fontWeight: 700 }
-                        : { color: 'var(--desk-text)' }}
-                    >
-                      <span className="truncate">#{t.tag}</span>
-                      <span
-                        className="text-[10px] px-1.5 py-0.5 rounded-full shrink-0"
-                        style={{ backgroundColor: 'var(--desk-card)', color: 'var(--desk-muted)' }}
+                <VirtualList
+                  items={filteredTags}
+                  rowHeight={38}
+                  itemGap={4}
+                  threshold={40}
+                  getKey={(t) => t.tag}
+                  renderItem={(t) => {
+                    const active = t.tag === selectedTag;
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => handleSelectTag(t.tag)}
+                        className="w-full h-full px-2.5 py-2 rounded-xl text-left flex items-center justify-between gap-2 text-xs transition cursor-pointer"
+                        style={active
+                          ? { backgroundColor: 'var(--desk-accent-soft)', color: 'var(--desk-accent-strong)', fontWeight: 700 }
+                          : { color: 'var(--desk-text)' }}
                       >
-                        {t.count}
-                      </span>
-                    </button>
-                  );
-                })
+                        <span className="truncate">#{t.tag}</span>
+                        <Badge tone="neutral">{t.count}</Badge>
+                      </button>
+                    );
+                  }}
+                />
               )}
             </div>
           </div>
@@ -249,7 +231,6 @@ export default function GlobalTagsModal({
             )}
           </div>
         </div>
-      </div>
-    </div>
+    </ModalShell>
   );
 }

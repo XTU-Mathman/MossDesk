@@ -1,5 +1,32 @@
 @import "tailwindcss";
 
+:root {
+  --ui-radius-sm: 0.625rem;
+  --ui-radius-md: 0.875rem;
+  --ui-radius-lg: 1.125rem;
+  --ui-radius-xl: 1.5rem;
+  --ui-motion-fast: 150ms;
+  --ui-motion-base: 220ms;
+  --ui-elev-modal: 0 24px 64px -18px rgba(0, 0, 0, 0.28);
+}
+
+@keyframes ui-shimmer {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+
+.ui-skeleton {
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--desk-border) 55%, transparent) 25%,
+    color-mix(in srgb, var(--desk-card) 85%, transparent) 50%,
+    color-mix(in srgb, var(--desk-border) 55%, transparent) 75%
+  );
+  background-size: 200% 100%;
+  animation: ui-shimmer 1.35s ease-in-out infinite;
+  border-radius: var(--ui-radius-sm);
+}
+
 * {
   box-sizing: border-box;
 }
