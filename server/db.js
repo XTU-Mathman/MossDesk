@@ -469,6 +469,64 @@ export function initDatabase() {
 
     CREATE INDEX IF NOT EXISTS idx_file_annotations_file ON file_annotations(file_id);
 
+    CREATE TABLE IF NOT EXISTS literature_items (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      doi TEXT DEFAULT '',
+      arxiv_id TEXT DEFAULT '',
+      title TEXT NOT NULL,
+      authors TEXT DEFAULT '',
+      year TEXT DEFAULT '',
+      venue TEXT DEFAULT '',
+      volume TEXT DEFAULT '',
+      pages TEXT DEFAULT '',
+      url TEXT DEFAULT '',
+      abstract TEXT DEFAULT '',
+      bibtex TEXT DEFAULT '',
+      tags_json TEXT DEFAULT '[]',
+      file_id INTEGER REFERENCES files(id) ON DELETE SET NULL,
+      status TEXT NOT NULL DEFAULT 'unread',
+      notes TEXT DEFAULT '',
+      rating INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS smart_mistakes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      source_type TEXT NOT NULL DEFAULT 'manual',
+      source_ref_id INTEGER NOT NULL DEFAULT 0,
+      subject TEXT NOT NULL DEFAULT '综合',
+      tags_json TEXT DEFAULT '[]',
+      question TEXT NOT NULL,
+      options_json TEXT DEFAULT '[]',
+      user_answer TEXT DEFAULT '',
+      correct_answer TEXT DEFAULT '',
+      explanation TEXT DEFAULT '',
+      ai_variation TEXT DEFAULT '',
+      reps INTEGER NOT NULL DEFAULT 0,
+      interval_days INTEGER NOT NULL DEFAULT 0,
+      ease_factor REAL NOT NULL DEFAULT 2.5,
+      next_review_date TEXT NOT NULL DEFAULT '',
+      lapses INTEGER NOT NULL DEFAULT 0,
+      mastered INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS trash_items (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      item_type TEXT NOT NULL,
+      original_id INTEGER NOT NULL DEFAULT 0,
+      title TEXT NOT NULL,
+      payload_json TEXT NOT NULL,
+      deleted_at TEXT NOT NULL,
+      expires_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_literature_status ON literature_items(status);
+    CREATE INDEX IF NOT EXISTS idx_smart_mistakes_review ON smart_mistakes(mastered, next_review_date);
+    CREATE INDEX IF NOT EXISTS idx_trash_items_type ON trash_items(item_type, deleted_at);
+
     CREATE INDEX IF NOT EXISTS idx_course_episodes_course ON course_episodes(course_id);
     CREATE INDEX IF NOT EXISTS idx_course_notes_course ON course_notes(course_id);
     CREATE INDEX IF NOT EXISTS idx_course_subtitles_course ON course_subtitles(course_id, ep_index);

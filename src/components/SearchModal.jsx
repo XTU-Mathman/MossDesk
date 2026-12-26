@@ -58,6 +58,10 @@ export default function SearchModal({
 
     const quickCommands = [
       { id: 'cmd-semantic', group: '快捷指令', icon: '🧠', title: '跨库语义搜索 & AI 问答 (RAG)', hint: 'AI', keywords: 'semantic rag vector 语义 搜索 问答 知识库', run: () => { setMode('semantic'); setTimeout(() => semInputRef.current?.focus(), 30); } },
+      { id: 'cmd-tags', group: '快捷指令', icon: '🏷️', title: '全局标签 & 跨模块关系面板', hint: '标签', keywords: 'tag relation hub 标签 关系 汇聚', run: () => onRunCommand?.('modal:tags') },
+      { id: 'cmd-literature', group: '快捷指令', icon: '🎓', title: 'Mini Zotero 学术文献管理 (DOI/arXiv)', hint: '文献', keywords: 'zotero doi arxiv bibtex paper 文献 论文 引用', run: () => onRunCommand?.('modal:literature') },
+      { id: 'cmd-mistakes', group: '快捷指令', icon: '🧠', title: 'AI 错题本与薄弱点复盘中心', hint: '错题', keywords: 'mistake wrong review ai 错题 薄弱点 变式题', run: () => onRunCommand?.('modal:mistakes') },
+      { id: 'cmd-health', group: '快捷指令', icon: '🩺', title: '数据健康体检 & 全局 30 天回收站', hint: '体检', keywords: 'health trash recycle vacuum 健康 体检 回收站 恢复', run: () => onRunCommand?.('modal:health') },
       { id: 'cmd-achievements', group: '快捷指令', icon: '🏆', title: '查看学习成就勋章 & 月度/年度长图报告', hint: '报告', keywords: 'achievement badge report poster 成就 勋章 报告 长图 年度 月度', run: () => onRunCommand?.('modal:achievements') },
       { id: 'cmd-timeline', group: '快捷指令', icon: '🕒', title: '打开今日时间轴全景复盘', hint: '复盘', keywords: 'timeline daily review 时间轴 足迹 日复盘', run: () => onRunCommand?.('modal:timeline') },
       { id: 'cmd-clipper', group: '快捷指令', icon: '🌐', title: '网页一键剪藏 (Web Clipper)', hint: '剪藏', keywords: 'clip web url clipper 网页 剪藏 文章', run: () => onRunCommand?.('modal:clipper') },

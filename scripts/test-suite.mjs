@@ -200,7 +200,74 @@ try {
   assert.equal(achAll.status, 200);
   assert.equal(achAll.json.periodLabel, '全部累计');
 
-  console.log('[PASS] MossDesk Regression Test Suite: All 10 suites passed!');
+  // 11. Global Tags (#3), Mini Zotero Literature (#6), AI Mistake Hub (#7), Health & Unified 30-Day Trash (#15)
+  const litCreate = await req('/api/literature', {
+    method: 'POST',
+    body: JSON.stringify({
+      title: 'Attention Is All You Need',
+      authors: 'Ashish Vaswani, Noam Shazeer',
+      year: '2017',
+      venue: 'NeurIPS',
+      doi: '10.48550/arXiv.1706.03762',
+      tags: ['Transformer', '深度学习'],
+    }),
+  });
+  assert.equal(litCreate.status, 201);
+  const litId = litCreate.json.item.id;
+  const bibRes = await req('/api/literature/export-bib');
+  assert.equal(bibRes.status, 200);
+  assert.ok(bibRes.text.includes('Attention Is All You Need'));
+
+  const mCreate = await req('/api/mistakes', {
+    method: 'POST',
+    body: JSON.stringify({
+      subject: '深度学习',
+      tags: ['Transformer', '矩阵维度'],
+      question: '缩放点积注意力中为什么要除以 sqrt(d_k)？',
+      user_answer: '加速计算',
+      correct_answer: '防止点积方差过大导致 softmax 梯度消失',
+      explanation: '假设 q,k 分量独立且方差为 1，点积方差为 d_k。',
+    }),
+  });
+  assert.equal(mCreate.status, 201);
+  const mId = mCreate.json.item.id;
+  const mRev = await req(`/api/mistakes/${mId}/review`, { method: 'POST', body: JSON.stringify({ rating: 3 }) });
+  assert.equal(mRev.status, 200);
+  assert.equal(mRev.json.item.reps, 1);
+  const mVar = await req(`/api/mistakes/${mId}/ai-variation`, { method: 'POST', body: '{}' });
+  assert.equal(mVar.status, 200);
+  assert.ok(mVar.json.ai_variation.length > 10);
+
+  const tagsRes = await req('/api/tags');
+  assert.equal(tagsRes.status, 200);
+  assert.ok(tagsRes.json.tags.some((t) => t.tag === 'Transformer'));
+  const tagItems = await req(`/api/tags/items?tag=${encodeURIComponent('Transformer')}`);
+  assert.equal(tagItems.status, 200);
+  assert.ok(tagItems.json.grouped.literature.length >= 1);
+  assert.ok(tagItems.json.grouped.mistakes.length >= 1);
+
+  // Soft delete -> Unified Trash -> Restore
+  const litDel = await req(`/api/literature/${litId}`, { method: 'DELETE' });
+  assert.equal(litDel.status, 200);
+  const trashList = await req('/api/trash');
+  assert.equal(trashList.status, 200);
+  const trashedLit = trashList.json.items.find((x) => x.item_type === 'literature' && x.title === 'Attention Is All You Need');
+  assert.ok(trashedLit, 'Deleted literature item should appear in unified trash');
+  const restoreRes = await req('/api/trash/restore', {
+    method: 'POST',
+    body: JSON.stringify({ kind: trashedLit.kind, id: trashedLit.id }),
+  });
+  assert.equal(restoreRes.status, 200);
+
+  const healthRes = await req('/api/health/check');
+  assert.equal(healthRes.status, 200);
+  assert.equal(healthRes.json.integrity, 'ok');
+  assert.ok(healthRes.json.score >= 0 && healthRes.json.score <= 100);
+  const repairRes = await req('/api/health/repair', { method: 'POST', body: JSON.stringify({ action: 'all' }) });
+  assert.equal(repairRes.status, 200);
+  assert.equal(repairRes.json.summary.vacuumed, true);
+
+  console.log('[PASS] MossDesk Regression Test Suite: All 11 suites passed!');
 } finally {
   await srv.close();
   try {

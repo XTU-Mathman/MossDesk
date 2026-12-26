@@ -285,11 +285,35 @@ try {
     10000,
   );
   await cdp.eval(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));`);
-  console.log('[E2E 6/6] DailyTimelineModal opened cleanly');
+  console.log('[E2E 6/7] DailyTimelineModal opened cleanly');
+
+  // 7. Verify 4 new hubs (#3 Tags, #6 Literature, #7 Mistakes, #15 Health & Trash) open cleanly
+  const hubChecks = [
+    { titleHint: '全局标签', expectText: '全局标签 & 跨模块关系面板' },
+    { titleHint: 'Mini Zotero', expectText: 'Mini Zotero · 学术文献管理' },
+    { titleHint: 'AI 错题本', expectText: 'AI 错题本与薄弱点复盘中心' },
+    { titleHint: '数据健康体检', expectText: '数据健康体检 & 全局 30 天回收站' },
+  ];
+  for (const h of hubChecks) {
+    const ok = await cdp.eval(`(() => {
+      const btn = Array.from(document.querySelectorAll('nav[aria-label="主导航栏"] button')).find(b => (b.title || '').includes(${JSON.stringify(h.titleHint)}));
+      if (btn) { btn.click(); return true; }
+      return false;
+    })()`);
+    assert.equal(ok, true, `Left-rail button for "${h.titleHint}" not found`);
+    await waitForCondition(
+      () => cdp.eval(`document.body.innerText.includes(${JSON.stringify(h.expectText)})`),
+      `${h.expectText} rendered`,
+      8000,
+    );
+    await cdp.eval(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));`);
+    await delay(180);
+  }
+  console.log('[E2E 7/7] Verified Tags, Literature, Mistakes & Health/Trash modals cleanly');
 
   assert.equal(pageErrors.length, 0, `Uncaught page errors detected:\n${pageErrors.join('\n')}`);
   assert.equal(consoleErrors.length, 0, `Console errors detected:\n${consoleErrors.join('\n')}`);
-  console.log('[PASS] MossDesk Headless E2E Suite: All 6 UI & performance assertions passed (0 errors)!');
+  console.log('[PASS] MossDesk Headless E2E Suite: All 7 UI & performance assertions passed (0 errors)!');
 } finally {
   if (cdp) cdp.close();
   try { browser.kill(); } catch { /* ignore */ }

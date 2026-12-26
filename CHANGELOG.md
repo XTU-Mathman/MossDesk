@@ -2,6 +2,30 @@
 
 All notable changes to **MossDesk** are documented in this file.
 
+## [1.4.0] - 2026-12-26 — Global Tag Hub, Mini Zotero Literature Manager, AI Mistake Book & Health/30-Day Unified Trash
+
+### 1. Global Unified Tag & Cross-Module Relation Hub (`GlobalTagsModal`)
+- **Cross-Module Tag Aggregation (`server/routes/tags.js`)**: Added `GET /api/tags` and `GET /api/tags/items?tag=...` unifying tags across all **7 core modules** — File Vault files, Knowledge Base notes (including inline `#hashtags`), Tasks, Books & Book Notes, Online Courses & Notes, Literature items, and Smart Mistakes.
+- **Unified Relationship Explorer (`src/components/GlobalTagsModal.jsx`)**: Left-hand filterable tag cloud paired with grouped cross-module cards supporting one-click jumping straight to any linked item.
+
+### 2. Mini Zotero Academic Literature Manager (`LiteratureModal`)
+- **Persistent Literature Library (`literature_items`, `server/routes/literature.js`)**: Added full CRUD, status workflow (`unread` / `reading` / `done`), local PDF linking, and `.bib` export (`GET /api/literature/export-bib`).
+- **Auto Metadata Fetching via DOI / arXiv ID (`POST /api/literature/fetch`)**: Queries **CrossRef** and **arXiv** public APIs to pull titles, authors, years, venues, volumes/pages, abstracts, and BibTeX automatically.
+- **Multi-Format Citation Export (`src/components/LiteratureModal.jsx`)**: One-click copy for **GB/T 7714**, **APA 7th**, and **BibTeX** citations plus direct jump to linked local PDF preview.
+
+### 3. AI Mistake Book & Weakness Review Hub (`MistakesHubModal`)
+- **Unified Spaced-Repetition Mistake Table (`smart_mistakes`, `server/routes/mistakes.js`)**: Aggregates manual entries, course mistakes (`course_mistakes`), and lapsed English vocabulary (`english_vocab.lapses > 0`) via one-click sync (`POST /api/mistakes/sync`).
+- **SM-2 Review & Weakness Radar**: Tracks due-today queues, mastery status, and weighted weak-tag radar; supports 4-level SM-2 grading (`重来 / 模糊 / 掌握 / 秒懂`) via `POST /api/mistakes/:id/review`.
+- **AI Variation Generator (`POST /api/mistakes/:id/ai-variation`)**: Generates targeted root-cause analysis and a practice variation question with Markdown + LaTeX rendering (plus automatic local self-check fallback when no API key is configured).
+
+### 4. Data Health Check & Unified 30-Day Recycle Bin (`HealthTrashModal`)
+- **30-Day Snapshot Trash (`trash_items`, `server/routes/healthTrash.js`)**: Integrated soft-delete retention & restore across **files, tasks, notes (auto re-synced to `.md` on disk), PDF annotations, literature items, and mistakes**, with `ConfirmModal` guard on all permanent deletions and emptying actions.
+- **SQLite Diagnostics & One-Click Repair (`GET /api/health/check`, `POST /api/health/repair`)**: Computes health score (`0–100`), checks `PRAGMA integrity_check`, detects missing local file references and orphaned records across 5 child tables, lists Top 8 largest files, and performs one-click orphan cleanup, expired trash pruning, and `VACUUM` compaction.
+
+### 5. Quality Verification & Navigation Polish
+- Wired all 4 lazy-loaded modals into the adaptive scrollable left icon rail (`Sidebar.jsx`) and `Ctrl+K` command palette (`SearchModal.jsx`).
+- Expanded `scripts/test-suite.mjs` to **11 suites** and `scripts/e2e-suite.mjs` to **7 assertions** (0 console/page errors).
+
 ## [1.3.1] - 2026-12-25 — Achievements & Visual Report Poster, On-Demand Mermaid Loading & E2E Automation
 
 ### 1. Learning Achievements & Monthly/Yearly Visual Report (`AchievementsReportModal`)

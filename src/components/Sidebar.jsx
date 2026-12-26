@@ -24,6 +24,10 @@ import {
   CalendarDays,
   Workflow,
   Trophy,
+  Hash,
+  BookMarked,
+  Brain,
+  ShieldCheck,
   PanelLeftClose,
   PanelLeftOpen,
 } from 'lucide-react';
@@ -67,6 +71,10 @@ export default function Sidebar({
   settings = {},
   onOpenAutomation,
   onOpenAchievements,
+  onOpenTags,
+  onOpenLiterature,
+  onOpenMistakes,
+  onOpenHealthTrash,
 }) {
   const [now, setNow] = useState(() => new Date());
   const [calYear, setCalYear] = useState(() => Number(today.slice(0, 4)));
@@ -304,11 +312,11 @@ export default function Sidebar({
     <div className="flex shrink-0 relative">
       {/* Slim Left Icon Rail */}
       <nav
-        className="w-[52px] shrink-0 border-r flex flex-col items-center py-3 justify-between select-none z-20"
+        className="w-[52px] shrink-0 border-r flex flex-col items-center py-2.5 justify-between select-none z-20 overflow-y-auto no-scrollbar"
         style={{ backgroundColor: 'var(--desk-rail)', borderColor: 'var(--desk-border)' }}
         aria-label="主导航栏"
       >
-        <div className="flex flex-col items-center gap-2 w-full px-1.5">
+        <div className="flex flex-col items-center gap-1.5 w-full px-1.5">
           {navRailItems.map((item) => {
             const Icon = item.icon;
             const isActive =
@@ -339,7 +347,7 @@ export default function Sidebar({
           })}
         </div>
 
-        <div className="flex flex-col items-center gap-2 w-full px-1.5">
+        <div className="flex flex-col items-center gap-1 w-full px-1.5 pt-2">
           {/* #18 Desktop Sidebar Collapse / Expand Toggle */}
           <button
             type="button"
@@ -352,6 +360,42 @@ export default function Sidebar({
             title={sidebarCollapsed ? '展开侧边信息栏' : '收起侧边栏（极简沉浸模式）'}
           >
             {sidebarCollapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
+          </button>
+          <button
+            type="button"
+            onClick={onOpenTags}
+            className="w-9 h-9 rounded-xl flex items-center justify-center transition cursor-pointer hover:opacity-80"
+            style={{ color: 'var(--desk-muted)' }}
+            title="全局标签 & 跨模块关系面板"
+          >
+            <Hash className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={onOpenLiterature}
+            className="w-9 h-9 rounded-xl flex items-center justify-center transition cursor-pointer hover:opacity-80"
+            style={{ color: 'var(--desk-muted)' }}
+            title="Mini Zotero 学术文献管理 (DOI / arXiv)"
+          >
+            <BookMarked className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={onOpenMistakes}
+            className="w-9 h-9 rounded-xl flex items-center justify-center transition cursor-pointer hover:opacity-80"
+            style={{ color: 'var(--desk-muted)' }}
+            title="AI 错题本与薄弱点复盘中心"
+          >
+            <Brain className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={onOpenHealthTrash}
+            className="w-9 h-9 rounded-xl flex items-center justify-center transition cursor-pointer hover:opacity-80"
+            style={{ color: 'var(--desk-muted)' }}
+            title="数据健康体检 & 全局 30 天回收站"
+          >
+            <ShieldCheck className="w-4 h-4" />
           </button>
           <button
             type="button"

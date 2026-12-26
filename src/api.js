@@ -76,7 +76,11 @@ function getDeletePromptInfo(path = '', options = {}) {
   if (path.startsWith('/api/notes/')) return { title: '确认删除知识笔记', message: '确定要删除这篇知识库 Markdown 笔记吗？', detail: '对应的本地 .md 文件也会一并删除。' };
   if (path.startsWith('/api/timetable/')) return { title: '确认删除课表日程', message: '确定要从课表中删除这节课程 / 固定日程吗？' };
   if (path.startsWith('/api/automations/')) return { title: '确认删除自动化规则', message: '确定要删除这条定时自动化规则吗？' };
-  if (path.startsWith('/api/file-annotations/')) return { title: '确认删除 PDF 批注', message: '确定要删除这条 PDF 高亮与批注吗？' };
+  if (path.startsWith('/api/file-annotations/')) return { title: '确认删除 PDF 批注', message: '确定要删除这条 PDF 高亮与批注吗？', detail: '删除后可在 30 天内通过「回收站」恢复。' };
+  if (path.startsWith('/api/literature/')) return { title: '确认删除学术文献', message: '确定要将这篇文献移入回收站吗？', detail: '删除后可在 30 天内通过「回收站」恢复。' };
+  if (path.startsWith('/api/mistakes/')) return { title: '确认删除错题', message: '确定要将这道错题移入回收站吗？', detail: '删除后可在 30 天内通过「回收站」恢复。' };
+  if (path.startsWith('/api/trash/')) return { title: '确认永久删除', message: '确定要彻底删除这条回收站记录吗？', detail: '此操作不可恢复。', confirmText: '永久删除' };
+  if (path === '/api/trash/empty') return { title: '确认清空回收站', message: '确定要彻底清空回收站中的所有内容吗？', detail: '此操作不可恢复。', confirmText: '彻底清空' };
   if (path === '/api/settings/wallpaper') return { title: '确认清除壁纸', message: '确定要清除自定义背景壁纸吗？', confirmText: '确认清除' };
   return { title: '确认删除', message: '确定要删除这项内容吗？' };
 }
@@ -391,6 +395,45 @@ export const api = {
     if (month) qs.set('month', String(month));
     return request(`/api/achievements/report?${qs.toString()}`);
   },
+
+  // Global Tag & Relation Hub (#3)
+  getGlobalTags: () => request('/api/tags'),
+  getGlobalTagItems: (tag) => request(`/api/tags/items?tag=${encodeURIComponent(tag)}`),
+
+  // Mini Zotero Literature Manager (#6)
+  getLiterature: ({ status = 'all', q = '' } = {}) => {
+    const qs = new URLSearchParams();
+    if (status && status !== 'all') qs.set('status', status);
+    if (q) qs.set('q', q);
+    return request(`/api/literature${qs.toString() ? `?${qs.toString()}` : ''}`);
+  },
+  fetchLiteratureMeta: (identifier) => request('/api/literature/fetch', { method: 'POST', body: JSON.stringify({ identifier }) }),
+  createLiterature: (payload) => request('/api/literature', { method: 'POST', body: JSON.stringify(payload) }),
+  updateLiterature: (id, patch) => request(`/api/literature/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+  deleteLiterature: (id) => request(`/api/literature/${id}`, { method: 'DELETE' }),
+
+  // AI Mistake Book & Weakness Review Hub (#7)
+  getMistakes: ({ subject = '', filter = 'all', q = '' } = {}) => {
+    const qs = new URLSearchParams();
+    if (subject && subject !== '全部') qs.set('subject', subject);
+    if (filter && filter !== 'all') qs.set('filter', filter);
+    if (q) qs.set('q', q);
+    return request(`/api/mistakes${qs.toString() ? `?${qs.toString()}` : ''}`);
+  },
+  syncMistakes: () => request('/api/mistakes/sync', { method: 'POST', body: '{}' }),
+  createMistake: (payload) => request('/api/mistakes', { method: 'POST', body: JSON.stringify(payload) }),
+  updateMistake: (id, patch) => request(`/api/mistakes/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+  deleteMistake: (id) => request(`/api/mistakes/${id}`, { method: 'DELETE' }),
+  reviewMistake: (id, rating) => request(`/api/mistakes/${id}/review`, { method: 'POST', body: JSON.stringify({ rating }) }),
+  generateMistakeVariation: (id) => request(`/api/mistakes/${id}/ai-variation`, { method: 'POST', body: '{}' }),
+
+  // Data Health Check & Unified 30-Day Recycle Bin (#15)
+  getHealthCheck: () => request('/api/health/check'),
+  repairHealth: (action = 'all') => request('/api/health/repair', { method: 'POST', body: JSON.stringify({ action }) }),
+  getUnifiedTrash: () => request('/api/trash'),
+  restoreTrashItem: (kind, id) => request('/api/trash/restore', { method: 'POST', body: JSON.stringify({ kind, id }) }),
+  deleteTrashItemForever: (kind, id) => request(`/api/trash/${kind}/${id}`, { method: 'DELETE' }),
+  emptyUnifiedTrash: (onlyExpired = false) => request('/api/trash/empty', { method: 'POST', body: JSON.stringify({ onlyExpired }) }),
   translateText: (textOrPayload, direction = 'auto') => {
     const payload = typeof textOrPayload === 'string'
       ? { text: textOrPayload, direction }

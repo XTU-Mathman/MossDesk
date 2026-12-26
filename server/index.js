@@ -12,6 +12,10 @@ import { handleAnnotationRoutes } from './routes/annotations.js';
 import { handleWebClipperRoutes } from './routes/webClipper.js';
 import { handleSemanticSearchRoutes } from './routes/semanticSearch.js';
 import { handleAchievementsRoutes } from './routes/achievements.js';
+import { handleTagRoutes } from './routes/tags.js';
+import { handleLiteratureRoutes } from './routes/literature.js';
+import { handleMistakeRoutes } from './routes/mistakes.js';
+import { handleHealthTrashRoutes, recordTrashItem } from './routes/healthTrash.js';
 import { parseZipPreview } from './routes/zipPreview.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -378,6 +382,18 @@ export function createMossServer() {
       if (await handleAchievementsRoutes({ res, pathname, method, url: urlObj, db, sendJson })) {
         return;
       }
+      if (await handleTagRoutes({ res, pathname, method, url: urlObj, db, sendJson })) {
+        return;
+      }
+      if (await handleLiteratureRoutes({ req, res, pathname, method, url: urlObj, db, sendJson, readJsonBody })) {
+        return;
+      }
+      if (await handleMistakeRoutes({ req, res, pathname, method, url: urlObj, db, sendJson, readJsonBody })) {
+        return;
+      }
+      if (await handleHealthTrashRoutes({ req, res, pathname, method, db, dbPath, dataDir, sendJson, readJsonBody })) {
+        return;
+      }
 
       // --- Bootstrap & Heatmap ---
       if (method === 'GET' && pathname === '/api/bootstrap') {
@@ -720,6 +736,8 @@ export function createMossServer() {
           return sendJson(res, 200, { task });
         }
         if (method === 'DELETE') {
+          const existing = db.prepare('SELECT * FROM tasks WHERE id = ?').get(id);
+          if (existing) recordTrashItem(db, { itemType: 'task', originalId: existing.id, title: existing.title, payload: existing });
           db.prepare('DELETE FROM tasks WHERE id = ?').run(id);
           return sendJson(res, 200, { ok: true });
         }
@@ -2514,6 +2532,7 @@ export function createMossServer() {
           return sendJson(res, 200, { note: db.prepare('SELECT * FROM notes WHERE id = ?').get(id) });
         }
         if (method === 'DELETE') {
+          recordTrashItem(db, { itemType: 'note', originalId: existing.id, title: existing.title, payload: existing });
           deleteStoredFile(dataDir, existing.rel_path);
           db.prepare('DELETE FROM notes WHERE id = ?').run(id);
           return sendJson(res, 200, { ok: true });

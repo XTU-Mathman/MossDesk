@@ -34,6 +34,10 @@ const loadOnboardingModal = () => import('./components/OnboardingModal.jsx');
 const loadAutomationModal = () => import('./components/AutomationModal.jsx');
 const loadDailyTimelineModal = () => import('./components/DailyTimelineModal.jsx');
 const loadAchievementsModal = () => import('./components/AchievementsReportModal.jsx');
+const loadGlobalTagsModal = () => import('./components/GlobalTagsModal.jsx');
+const loadLiteratureModal = () => import('./components/LiteratureModal.jsx');
+const loadMistakesHubModal = () => import('./components/MistakesHubModal.jsx');
+const loadHealthTrashModal = () => import('./components/HealthTrashModal.jsx');
 
 const FileVaultView = lazy(loadFileVault);
 const BookshelfView = lazy(loadBookshelf);
@@ -50,6 +54,10 @@ const OnboardingModal = lazy(loadOnboardingModal);
 const AutomationModal = lazy(loadAutomationModal);
 const DailyTimelineModal = lazy(loadDailyTimelineModal);
 const AchievementsReportModal = lazy(loadAchievementsModal);
+const GlobalTagsModal = lazy(loadGlobalTagsModal);
+const LiteratureModal = lazy(loadLiteratureModal);
+const MistakesHubModal = lazy(loadMistakesHubModal);
+const HealthTrashModal = lazy(loadHealthTrashModal);
 
 export default function App() {
   const [loading, setLoading] = useState(true);
@@ -76,6 +84,10 @@ export default function App() {
   const [automationOpen, setAutomationOpen] = useState(false);
   const [timelineOpen, setTimelineOpen] = useState(false);
   const [achievementsOpen, setAchievementsOpen] = useState(false);
+  const [tagsOpen, setTagsOpen] = useState(false);
+  const [literatureOpen, setLiteratureOpen] = useState(false);
+  const [mistakesOpen, setMistakesOpen] = useState(false);
+  const [healthTrashOpen, setHealthTrashOpen] = useState(false);
   const [pendingPdfPageJump, setPendingPdfPageJump] = useState(null);
   const [clipperSignal, setClipperSignal] = useState(0);
 
@@ -924,6 +936,10 @@ export default function App() {
           settings={data.settings || {}}
           onOpenAutomation={() => setAutomationOpen(true)}
           onOpenAchievements={() => setAchievementsOpen(true)}
+          onOpenTags={() => setTagsOpen(true)}
+          onOpenLiterature={() => setLiteratureOpen(true)}
+          onOpenMistakes={() => setMistakesOpen(true)}
+          onOpenHealthTrash={() => setHealthTrashOpen(true)}
         />
 
         <main
@@ -1319,6 +1335,10 @@ export default function App() {
           else if (cmd === 'ai:chat') { setAiDrawerMode('chat'); setAiDrawerOpen(true); }
           else if (cmd === 'modal:timeline') setTimelineOpen(true);
           else if (cmd === 'modal:achievements') setAchievementsOpen(true);
+          else if (cmd === 'modal:tags') setTagsOpen(true);
+          else if (cmd === 'modal:literature') setLiteratureOpen(true);
+          else if (cmd === 'modal:mistakes') setMistakesOpen(true);
+          else if (cmd === 'modal:health') setHealthTrashOpen(true);
           else if (cmd === 'modal:automation') setAutomationOpen(true);
           else if (cmd === 'modal:clipper') { setActiveTab('files'); setClipperSignal((s) => s + 1); }
           else if (cmd === 'backup:now') handleBackupNow();
@@ -1375,6 +1395,39 @@ export default function App() {
       <AchievementsReportModal
         open={achievementsOpen}
         onClose={() => setAchievementsOpen(false)}
+        onNotify={showToast}
+      />
+      <GlobalTagsModal
+        open={tagsOpen}
+        onClose={() => setTagsOpen(false)}
+        onJumpTask={(t) => { if (t?.due_date) setFocusDate(t.due_date); setActiveTab('tasks'); }}
+        onJumpFileId={(fid) => openFilePreviewById(fid)}
+        onJumpNote={(n) => {
+          setSelectedFolder(n.folder || '全部');
+          setPendingNoteJump({ id: n.id, folder: n.folder || '全部', ts: Date.now() });
+          setActiveTab('files');
+        }}
+        onJumpBook={() => setActiveTab('bookshelf')}
+        onJumpCourse={() => setActiveTab('courses')}
+        onOpenLiterature={() => setLiteratureOpen(true)}
+        onOpenMistakes={() => setMistakesOpen(true)}
+      />
+      <LiteratureModal
+        open={literatureOpen}
+        files={data.files}
+        onClose={() => setLiteratureOpen(false)}
+        onJumpFileId={(fid) => openFilePreviewById(fid)}
+        onNotify={showToast}
+      />
+      <MistakesHubModal
+        open={mistakesOpen}
+        onClose={() => setMistakesOpen(false)}
+        onNotify={showToast}
+      />
+      <HealthTrashModal
+        open={healthTrashOpen}
+        onClose={() => setHealthTrashOpen(false)}
+        onRefreshAll={() => refreshAll(data?.heatmap?.year, data?.heatmap?.month)}
         onNotify={showToast}
       />
       </Suspense>

@@ -1,4 +1,5 @@
 import { syncNoteToDisk } from '../storage.js';
+import { recordTrashItem } from './healthTrash.js';
 
 const VALID_COLORS = new Set(['green', 'amber', 'blue', 'pink']);
 const COLOR_LABELS = {
@@ -124,6 +125,7 @@ export async function handleAnnotationRoutes({ req, res, pathname, method, db, d
     }
 
     if (method === 'DELETE') {
+      recordTrashItem(db, { itemType: 'annotation', originalId: existing.id, title: existing.quote || existing.note || `PDF 第${existing.page_num}页批注`, payload: existing });
       db.prepare('DELETE FROM file_annotations WHERE id = ?').run(id);
       return sendJson(res, 200, { ok: true }), true;
     }
