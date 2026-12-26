@@ -20,6 +20,7 @@
     "src/constants.js",
     "src/utils/mermaidLoader.js",
     "src/utils/posterGenerator.js",
+    "server/secrets.js",
     "server/routes/achievements.js",
     "server/routes/annotations.js",
     "server/routes/automation.js",

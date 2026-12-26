@@ -2,6 +2,27 @@
 
 All notable changes to **MossDesk** are documented in this file.
 
+## [1.5.2] - 2026-12-26 — Security Hardening: Electron Sandbox Isolation, `safeStorage` Encryption, DOMPurify & CSP
+
+### 1. Electron Window Isolation & Minimal Preload Bridge (`electron/main.mjs`, `electron/mini-preload.cjs`)
+- Created `electron/mini-preload.cjs` exposing a minimal `window.miniFocus` bridge (`onState`, `sendAction` allowlisted to `toggle` / `close`).
+- Removed `nodeIntegration: true` / `contextIsolation: false` from the always-on-top mini focus window; enabled `contextIsolation: true`, `nodeIntegration: false`, and `sandbox: true` across the main window, splash window, and mini focus widget.
+- Added strict HTML escaping and CSP meta tags inside the splash/mini HTML templates, enforced directory boundary checks on `shell:reveal-file` and `shell:open-rel-file`, and added `will-navigate` handling to open external `http(s)` links in the system browser.
+
+### 2. OS `safeStorage` API Key Encryption & Secret Redaction (`server/secrets.js`)
+- Added `server/secrets.js` with `enc:safe:v1:<base64>` envelope encryption, automatic migration of legacy plaintext `ai_api_key` rows (`migratePlaintextSecrets`), HTTP response redaction (`sanitizeSettingsForClient`), and JSON backup export redaction (`redactSettingsRows`).
+- Wired Electron `safeStorage` (Windows DPAPI / macOS Keychain) in `electron/main.mjs` before backend boot, with graceful degradation for standalone Node/CLI environments.
+- Updated `PATCH /api/settings` to preserve existing keys when omitted/blank (plus explicit `clear_ai_api_key: true`), updated `POST /api/ai/test` to reuse the saved decrypted key when blank, and updated `SettingsModal.jsx` to show encryption status, masked hint, and a clear-key action.
+
+### 3. `DOMPurify` HTML/SVG Sanitization & Strict CSP (`src/utils/sanitizeHtml.js`, `server/index.js`)
+- Installed `dompurify` and created `src/utils/sanitizeHtml.js` (`sanitizeHtml` & `sanitizeSvg`) supporting KaTeX MathML/SVG and Mermaid diagrams while blocking `<script>`, `<iframe>`, `<object>`, `on*`, and unsafe URI schemes.
+- Wired sanitization across `src/utils/renderMarkdown.js`, `src/components/BookReaderModal.jsx` (EPUB HTML), `src/components/CourseAiSuitePanel.jsx` (Mermaid SVG), and `src/components/FileVaultView.jsx` (code previews).
+- Added strict HTTP security headers on production HTML/API responses (`Content-Security-Policy` with `script-src 'self'` and `object-src 'none'`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`, `Referrer-Policy: strict-origin-when-cross-origin`).
+
+### 4. Security Regression Suite (`scripts/test-suite.mjs` Suite 12)
+- Expanded `scripts/test-suite.mjs` from 11 to **12 suites**, verifying Electron isolation invariants, `safeStorage` round-trip encryption in SQLite, HTTP/export secret redaction, key preservation/clearing, and CSP headers.
+- Included `server/secrets.js` in `tsconfig.json` `checkJs` checks.
+
 ## [1.5.1] - 2026-12-26 — ESLint & TypeScript `checkJs` Gates, Modular Backend Routes & Bug Fixes
 
 ### 1. Automated ESLint & React Hooks CI Gate (`eslint.config.js`, `.github/workflows/ci.yml`)

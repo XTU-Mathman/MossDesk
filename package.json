@@ -1,6 +1,6 @@
 {
   "name": "mossdesk",
-  "version": "1.5.1",
+  "version": "1.5.2",
   "private": true,
   "type": "module",
   "main": "electron/main.mjs",
@@ -64,6 +64,7 @@
     }
   },
   "dependencies": {
+    "dompurify": "^3.5.2",
     "highlight.js": "^11.12.0",
     "jszip": "^3.10.2",
     "katex": "^0.19.1",

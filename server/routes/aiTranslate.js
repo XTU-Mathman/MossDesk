@@ -22,7 +22,12 @@ import { parseZipPreview } from './zipPreview.js';
 export async function handleAiTranslateRoutes({ req, res, pathname, method, db, dataDir, sendJson, readJsonBody }) {
   if (method === 'POST' && pathname === '/api/ai/test') {
     const body = await readJsonBody(req);
-    const result = await testAiConnection(body);
+    const saved = getSettingsMap(db);
+    const result = await testAiConnection({
+      baseUrl: body.baseUrl || saved.ai_base_url,
+      apiKey: String(body.apiKey || '').trim() || saved.ai_api_key || '',
+      model: body.model || saved.ai_model,
+    });
     return sendJson(res, 200, result), true;
   }
 

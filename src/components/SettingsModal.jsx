@@ -44,7 +44,7 @@ export default function SettingsModal({
     if (open) {
       setTab(initialTab || 'ai');
       setBaseUrl(settings.ai_base_url || 'https://api.deepseek.com/v1');
-      setApiKey(settings.ai_api_key || '');
+      setApiKey('');
       setModel(settings.ai_model || 'deepseek-chat');
       setBackupDir(settings.backup_dir || '');
       setTestResult(null);
@@ -69,13 +69,25 @@ export default function SettingsModal({
   const handleSave = async () => {
     setSaving(true);
     try {
-      await onSaveSettings({
+      const payload = {
         ai_base_url: baseUrl.trim(),
-        ai_api_key: apiKey.trim(),
         ai_model: model.trim(),
         backup_dir: backupDir.trim(),
-      });
+      };
+      if (apiKey.trim()) payload.ai_api_key = apiKey.trim();
+      await onSaveSettings(payload);
       onClose();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleClearKey = async () => {
+    setSaving(true);
+    try {
+      await onSaveSettings({ clear_ai_api_key: true });
+      setApiKey('');
+      setTestResult({ ok: true, msg: '已清除本机保存的 API Key。' });
     } finally {
       setSaving(false);
     }
@@ -517,13 +529,31 @@ export default function SettingsModal({
                 </label>
 
                 <label className="block space-y-1">
-                  <span className="font-medium">API Key（仅存在本机 SQLite，绝不上传第三方）</span>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-medium">
+                      API Key（{settings.ai_api_key_encrypted ? '系统 DPAPI / safeStorage 加密存储' : '仅存本机 SQLite，接口脱敏不回显'}）
+                    </span>
+                    {settings.ai_api_key_set && (
+                      <button
+                        type="button"
+                        onClick={handleClearKey}
+                        className="text-[11px] font-medium cursor-pointer hover:underline"
+                        style={{ color: 'var(--desk-danger-text)' }}
+                      >
+                        清除已存 Key
+                      </button>
+                    )}
+                  </div>
                   <div className="flex items-center gap-2">
                     <input
                       type={showKey ? 'text' : 'password'}
                       value={apiKey}
                       onChange={(e) => setApiKey(e.target.value)}
-                      placeholder="sk-xxxxxxxxxxxxxxxx（本地 Ollama 可留空）"
+                      placeholder={
+                        settings.ai_api_key_set
+                          ? `已安全保存（${settings.ai_api_key_masked || '••••'}），留空保持不变`
+                          : 'sk-xxxxxxxxxxxxxxxx（本地 Ollama 可留空）'
+                      }
                       className="flex-1 px-3 py-2 rounded-xl border outline-none font-mono"
                       style={{ backgroundColor: 'var(--desk-card-soft)', borderColor: 'var(--desk-border)', color: 'var(--desk-text)' }}
                     />

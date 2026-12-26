@@ -1,4 +1,5 @@
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
+import { sanitizeHtml } from '../utils/sanitizeHtml.js';
 import hljs from 'highlight.js/lib/core';
 import javascript from 'highlight.js/lib/languages/javascript';
 import typescript from 'highlight.js/lib/languages/typescript';
@@ -2468,7 +2469,7 @@ export default function FileVaultView({
                   return (
                     <div ref={previewScrollRef} onScroll={handlePreviewScroll} onMouseUp={handlePreviewMouseUp} className="flex-1 overflow-auto doc-scrollbar p-4">
                       <pre ref={previewBodyRef} className="desk-card rounded-2xl p-4 font-mono m-0 overflow-x-auto" style={{ fontSize: `${Math.max(11, previewFontSize - 1)}px`, lineHeight: previewLineHeight }}>
-                        <code dangerouslySetInnerHTML={{ __html: fullPreviewCodeHtml || src.replace(/</g, '&lt;') }} />
+                        <code dangerouslySetInnerHTML={{ __html: sanitizeHtml(fullPreviewCodeHtml || src.replace(/&/g, '&amp;').replace(/</g, '&lt;')) }} />
                       </pre>
                     </div>
                   );
@@ -3274,7 +3275,7 @@ export default function FileVaultView({
                       </button>
                     </div>
                     <pre className="p-2.5 overflow-auto doc-scrollbar text-[11px] font-mono leading-relaxed m-0">
-                      <code dangerouslySetInnerHTML={{ __html: codeHighlightedHtml || selectedFullText.replace(/</g, '&lt;') }} />
+                      <code dangerouslySetInnerHTML={{ __html: sanitizeHtml(codeHighlightedHtml || selectedFullText.replace(/&/g, '&amp;').replace(/</g, '&lt;')) }} />
                     </pre>
                   </div>
                 );

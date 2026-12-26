@@ -3,6 +3,7 @@ import path from 'node:path';
 import { getSettingsMap, getTodayStr, setSettingsMap } from '../db.js';
 import { buildExportBundle, createBackupSnapshot, getStorageStats, guessMimeType, resolveSafeDataPath } from '../storage.js';
 import { isAiConfigured } from '../ai/client.js';
+import { sanitizeSettingsForClient } from '../secrets.js';
 import { pruneOldSnapshots } from './system.js';
 
 /**
@@ -25,7 +26,16 @@ export async function handleSettingsBackupRoutes({ req, res, pathname, method, d
     ];
     const patch = {};
     for (const k of allowed) {
-      if (body[k] !== undefined) patch[k] = String(body[k]);
+      if (body[k] === undefined) continue;
+      if (k === 'ai_api_key') {
+        const incoming = String(body[k]).trim();
+        if (incoming) patch[k] = incoming;
+        continue;
+      }
+      patch[k] = String(body[k]);
+    }
+    if (body.clear_ai_api_key === true) {
+      patch.ai_api_key = '';
     }
     setSettingsMap(db, patch);
     if (patch.custom_modules_json) {
@@ -40,7 +50,7 @@ export async function handleSettingsBackupRoutes({ req, res, pathname, method, d
       } catch { /* ignore */ }
     }
     const settings = getSettingsMap(db);
-    return sendJson(res, 200, { settings, aiConfigured: isAiConfigured(settings) }), true;
+    return sendJson(res, 200, { settings: sanitizeSettingsForClient(settings), aiConfigured: isAiConfigured(settings) }), true;
   }
 
   if (pathname === '/api/settings/wallpaper' && method === 'POST') {
@@ -56,12 +66,12 @@ export async function handleSettingsBackupRoutes({ req, res, pathname, method, d
     const relPath = `wallpaper/custom_${Date.now()}.${ext}`;
     fs.writeFileSync(path.join(dataDir, relPath), buf);
     setSettingsMap(db, { wallpaper_path: relPath, wallpaper_preset: 'custom' });
-    return sendJson(res, 200, { settings: getSettingsMap(db), url: `/api/wallpaper?t=${Date.now()}` }), true;
+    return sendJson(res, 200, { settings: sanitizeSettingsForClient(getSettingsMap(db)), url: `/api/wallpaper?t=${Date.now()}` }), true;
   }
 
   if (pathname === '/api/settings/wallpaper' && method === 'DELETE') {
     setSettingsMap(db, { wallpaper_path: '', wallpaper_preset: 'none' });
-    return sendJson(res, 200, { settings: getSettingsMap(db) }), true;
+    return sendJson(res, 200, { settings: sanitizeSettingsForClient(getSettingsMap(db)) }), true;
   }
 
   if (pathname === '/api/wallpaper' && method === 'GET') {
@@ -85,7 +95,7 @@ export async function handleSettingsBackupRoutes({ req, res, pathname, method, d
     setSettingsMap(db, { last_backup_at: result.createdAt });
     return sendJson(res, 200, {
       snapshot: result,
-      settings: getSettingsMap(db),
+      settings: sanitizeSettingsForClient(getSettingsMap(db)),
       storageStats: getStorageStats(dataDir),
     }), true;
   }

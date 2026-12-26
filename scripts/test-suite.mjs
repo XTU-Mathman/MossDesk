@@ -267,7 +267,75 @@ try {
   assert.equal(repairRes.status, 200);
   assert.equal(repairRes.json.summary.vacuumed, true);
 
-  console.log('[PASS] MossDesk Regression Test Suite: All 11 suites passed!');
+  // 12. Security Hardening (#5.1 Electron isolation, #5.2 safeStorage & secret redaction, #5.3 CSP)
+  const mainMjs = fs.readFileSync(path.join(process.cwd(), 'electron', 'main.mjs'), 'utf8');
+  assert.ok(!/nodeIntegration\s*:\s*true/i.test(mainMjs), 'electron/main.mjs must not enable nodeIntegration');
+  assert.ok(!/contextIsolation\s*:\s*false/i.test(mainMjs), 'electron/main.mjs must not disable contextIsolation');
+  assert.ok(fs.existsSync(path.join(process.cwd(), 'electron', 'mini-preload.cjs')), 'mini-preload.cjs must exist');
+
+  const secretsMod = await import('../server/secrets.js');
+  const mockKey = 'sk-test-secret-1234567890';
+  secretsMod.registerSecretBackend({
+    label: 'mock-dpapi',
+    isAvailable: () => true,
+    encrypt: (p) => Buffer.from(`MOCK:${p}`, 'utf8').toString('base64'),
+    decrypt: (c) => Buffer.from(c, 'base64').toString('utf8').replace(/^MOCK:/, ''),
+  });
+  const saveKeyRes = await req('/api/settings', {
+    method: 'PATCH',
+    body: JSON.stringify({ ai_api_key: mockKey }),
+  });
+  assert.equal(saveKeyRes.status, 200);
+  assert.equal(saveKeyRes.json.settings.ai_api_key, '', 'PATCH /api/settings must never echo raw API key');
+  assert.equal(saveKeyRes.json.settings.ai_api_key_set, true);
+  assert.equal(saveKeyRes.json.settings.ai_api_key_encrypted, true);
+  assert.equal(saveKeyRes.json.aiConfigured, true);
+
+  // Confirm DB stores encrypted envelope, not plaintext
+  const dbCheck = await import('node:sqlite');
+  const rawDb = new dbCheck.DatabaseSync(path.join(tmpDir, 'mossdesk.db'));
+  const storedRow = rawDb.prepare("SELECT value FROM settings WHERE key = 'ai_api_key'").get();
+  rawDb.close();
+  assert.ok(storedRow && secretsMod.isSecretEncrypted(storedRow.value), 'ai_api_key must be encrypted in SQLite');
+  assert.ok(!String(storedRow.value).includes(mockKey), 'SQLite must not contain plaintext API key');
+
+  // Empty/omitted ai_api_key preserves existing encrypted key
+  const keepKeyRes = await req('/api/settings', {
+    method: 'PATCH',
+    body: JSON.stringify({ ai_api_key: '', ai_model: 'deepseek-reasoner' }),
+  });
+  assert.equal(keepKeyRes.status, 200);
+  assert.equal(keepKeyRes.json.settings.ai_api_key_set, true);
+
+  // Bootstrap and export redact raw key
+  const bootAfterKey = await req('/api/bootstrap');
+  assert.equal(bootAfterKey.json.settings.ai_api_key, '');
+  assert.equal(bootAfterKey.json.settings.ai_api_key_set, true);
+  const expRes = await req('/api/backup/export-json');
+  assert.equal(expRes.status, 200);
+  const expKeyRow = expRes.json.settings.find((r) => r.key === 'ai_api_key');
+  assert.equal(expKeyRow ? expKeyRow.value : '', '', 'JSON export must redact ai_api_key');
+
+  // Explicit clear removes the key
+  const clearKeyRes = await req('/api/settings', {
+    method: 'PATCH',
+    body: JSON.stringify({ clear_ai_api_key: true }),
+  });
+  assert.equal(clearKeyRes.status, 200);
+  assert.equal(clearKeyRes.json.settings.ai_api_key_set, false);
+  secretsMod.registerSecretBackend(null);
+
+  // CSP & security headers on served HTML
+  const rootRes = await fetch(base);
+  assert.equal(rootRes.headers.get('x-content-type-options'), 'nosniff');
+  if (String(rootRes.headers.get('content-type') || '').startsWith('text/html')) {
+    const csp = rootRes.headers.get('content-security-policy') || '';
+    assert.ok(csp.includes("script-src 'self'"), 'HTML responses must include strict script-src CSP');
+    assert.ok(csp.includes("object-src 'none'"), 'HTML responses must forbid object-src');
+    assert.equal(rootRes.headers.get('x-frame-options'), 'SAMEORIGIN');
+  }
+
+  console.log('[PASS] MossDesk Regression Test Suite: All 12 suites passed!');
 } finally {
   await srv.close();
   try {

@@ -212,6 +212,8 @@ export function getStorageStats(dataDir) {
   };
 }
 
+import { redactSettingsRows } from './secrets.js';
+
 export function buildExportBundle(db) {
   return {
     exportedAt: new Date().toISOString(),
@@ -240,7 +242,7 @@ export function buildExportBundle(db) {
     files: db.prepare('SELECT * FROM files ORDER BY id DESC').all(),
     notes: db.prepare('SELECT * FROM notes ORDER BY updated_at DESC').all(),
     ai_reviews: db.prepare('SELECT * FROM ai_reviews ORDER BY id DESC').all(),
-    settings: db.prepare('SELECT key, value FROM settings').all(),
+    settings: redactSettingsRows(db.prepare('SELECT key, value FROM settings').all()),
   };
 }
 

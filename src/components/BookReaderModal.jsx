@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { renderMermaidNodes } from '../utils/mermaidLoader.js';
+import { sanitizeHtml } from '../utils/sanitizeHtml.js';
 import {
   ArrowLeft,
   Bookmark,
@@ -2372,7 +2373,7 @@ export default function BookReaderModal({
                     <article
                       className="md-reader-prose epub-reader-prose"
                       style={{ fontSize: `${fontSize}px`, lineHeight, fontFamily: fontStack }}
-                      dangerouslySetInnerHTML={{ __html: epubHtml }}
+                      dangerouslySetInnerHTML={{ __html: sanitizeHtml(epubHtml) }}
                     />
                   ) : renderMode === 'markdown' ? (
                     <article

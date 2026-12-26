@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, dialog, shell, Menu, screen, Notification, Tray, nativeImage } from 'electron';
+import { app, BrowserWindow, ipcMain, dialog, shell, Menu, screen, Notification, Tray, nativeImage, safeStorage } from 'electron';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -37,6 +37,15 @@ if (process.env.MOSSDESK_SMOKE_FILE) {
 async function bootBackend() {
   // Prefer running backend in-process if Electron's Node supports node:sqlite
   try {
+    const secretsMod = await import('../server/secrets.js');
+    secretsMod.registerSecretBackend({
+      label: 'electron-safeStorage',
+      isAvailable: () => {
+        try { return Boolean(safeStorage?.isEncryptionAvailable?.()); } catch { return false; }
+      },
+      encrypt: (plain) => safeStorage.encryptString(String(plain)).toString('base64'),
+      decrypt: (cipherBase64) => safeStorage.decryptString(Buffer.from(String(cipherBase64), 'base64')),
+    });
     const mod = await import('../server/index.js');
     const handle = await mod.startServer(Number(process.env.MOSSDESK_PORT || 3847));
     serverHandle = handle;
@@ -79,9 +88,9 @@ function createSplashWindow() {
     alwaysOnTop: true,
     backgroundColor: '#f6f7f2',
     icon: fs.existsSync(APP_ICON_PATH) ? APP_ICON_PATH : undefined,
-    webPreferences: { contextIsolation: true, nodeIntegration: false },
+    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
-  const html = `<!doctype html><html><head><meta charset="utf-8"><style>
+  const html = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline';"><style>
     body{margin:0;height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;
       background:linear-gradient(135deg,#eef4e6 0%,#f8faf5 55%,#e6f0df 100%);
       font-family:"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;color:#2c3629;user-select:none;}
@@ -168,6 +177,7 @@ function createWindow(appUrl) {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
+      sandbox: true,
       spellcheck: false,
       webviewTag: true,
     },
@@ -280,6 +290,14 @@ function createWindow(appUrl) {
     return { action: 'allow' };
   });
 
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    if (url.startsWith(appUrl) || url.startsWith('about:') || url.startsWith('blob:')) return;
+    if (/^https?:\/\//i.test(url)) {
+      event.preventDefault();
+      shell.openExternal(url);
+    }
+  });
+
   mainWindow.loadURL(appUrl);
 }
 
@@ -337,18 +355,20 @@ ipcMain.handle('shell:open-path', async (_event, targetPath) => {
 });
 
 ipcMain.handle('shell:reveal-file', async (_event, relPath) => {
-  const full = path.resolve(activeDataDir, relPath || '');
-  if (fs.existsSync(full)) {
+  const base = path.resolve(activeDataDir);
+  const full = path.resolve(base, relPath || '');
+  if ((full.startsWith(base + path.sep) || full === base) && fs.existsSync(full)) {
     shell.showItemInFolder(full);
     return true;
   }
-  await shell.openPath(activeDataDir);
+  await shell.openPath(base);
   return false;
 });
 
 ipcMain.handle('shell:open-rel-file', async (_event, relPath) => {
-  const full = path.resolve(activeDataDir, relPath || '');
-  if (full.startsWith(path.resolve(activeDataDir)) && fs.existsSync(full)) {
+  const base = path.resolve(activeDataDir);
+  const full = path.resolve(base, relPath || '');
+  if (full.startsWith(base + path.sep) && fs.existsSync(full)) {
     await shell.openPath(full);
     return true;
   }
@@ -403,11 +423,19 @@ ipcMain.handle('focus:mini-open', (_event, state = {}) => {
     skipTaskbar: true,
     backgroundColor: '#131d17',
     webPreferences: {
-      nodeIntegration: true,
-      contextIsolation: false,
+      preload: path.join(__dirname, 'mini-preload.cjs'),
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: true,
     },
   });
-  const html = `<!doctype html><html><head><meta charset="utf-8"><style>
+  const escHtml = (s) => String(s ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+  const html = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline';"><style>
     body{margin:0;background:#131d17;color:#edf5ee;font-family:"Segoe UI","PingFang SC",sans-serif;border:1px solid rgba(142,192,124,.35);border-radius:14px;overflow:hidden;user-select:none;-webkit-app-region:drag}
     .wrap{display:flex;align-items:center;justify-content:space-between;padding:12px 14px;height:100%;box-sizing:border-box}
     .title{font-size:11px;color:#9eb5a1;max-width:140px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -416,17 +444,16 @@ ipcMain.handle('focus:mini-open', (_event, state = {}) => {
     button{border:none;border-radius:8px;padding:6px 10px;font-size:12px;font-weight:600;cursor:pointer}
     .toggle{background:#5e8b49;color:#fff}.close{background:rgba(255,255,255,.1);color:#ccc}
   </style></head><body><div class="wrap">
-    <div><div id="t" class="title">${String(state.title || '专注中').replace(/</g, '&lt;')}</div><div id="c" class="clock">${String(state.clock || '25:00')}</div></div>
+    <div><div id="t" class="title">${escHtml(state.title || '专注中')}</div><div id="c" class="clock">${escHtml(state.clock || '25:00')}</div></div>
     <div class="btns"><button id="b" class="toggle">${state.running ? '暂停' : '继续'}</button><button id="x" class="close">×</button></div>
   </div><script>
-    const { ipcRenderer } = require('electron');
-    ipcRenderer.on('mini-state', (_e, s) => {
+    window.miniFocus?.onState((s) => {
       if (s.title !== undefined) document.getElementById('t').textContent = s.title;
       if (s.clock !== undefined) document.getElementById('c').textContent = s.clock;
       if (s.running !== undefined) document.getElementById('b').textContent = s.running ? '暂停' : '继续';
     });
-    document.getElementById('b').onclick = () => ipcRenderer.send('mini-cmd', 'toggle');
-    document.getElementById('x').onclick = () => ipcRenderer.send('mini-cmd', 'close');
+    document.getElementById('b').onclick = () => window.miniFocus?.sendAction('toggle');
+    document.getElementById('x').onclick = () => window.miniFocus?.sendAction('close');
   </script></body></html>`;
   miniFocusWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
   miniFocusWindow.on('closed', () => { miniFocusWindow = null; });
@@ -449,6 +476,7 @@ ipcMain.handle('focus:mini-close', () => {
 });
 
 ipcMain.on('mini-cmd', (_event, action) => {
+  if (action !== 'toggle' && action !== 'close') return;
   if (action === 'close' && miniFocusWindow && !miniFocusWindow.isDestroyed()) {
     miniFocusWindow.close();
     miniFocusWindow = null;

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ensureDataDirs, syncNoteToDisk } from './storage.js';
 import { SEED_VOCAB } from './englishSeed.js';
+import { SECRET_SETTING_KEYS, decryptSecret, encryptSecret } from './secrets.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -877,7 +878,9 @@ function seedFreshDatabase(db, dataDir) {
 export function getSettingsMap(db) {
   const rows = db.prepare('SELECT key, value FROM settings').all();
   const map = {};
-  for (const r of rows) map[r.key] = r.value;
+  for (const r of rows) {
+    map[r.key] = SECRET_SETTING_KEYS.has(r.key) ? decryptSecret(r.value) : r.value;
+  }
   return map;
 }
 
@@ -885,7 +888,9 @@ export function setSettingsMap(db, patch) {
   const stmt = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
   for (const [k, v] of Object.entries(patch)) {
     if (v === undefined) continue;
-    stmt.run(k, String(v));
+    const raw = String(v);
+    const toStore = SECRET_SETTING_KEYS.has(k) ? encryptSecret(raw) : raw;
+    stmt.run(k, toStore);
   }
 }
 

@@ -4,6 +4,7 @@ import JSZip from 'jszip';
 import { computeEnglishSkills, buildSprintTasks } from './englishSkills.js';
 import { parseOfficeFilePreview } from './officePreview.js';
 import { initLogger, writeLog } from './logger.js';
+import { migratePlaintextSecrets, sanitizeSettingsForClient } from './secrets.js';
 import { handleSystemRoutes, pruneOldSnapshots } from './routes/system.js';
 import { handleTimetableRoutes } from './routes/timetable.js';
 import { handleAutomationRoutes } from './routes/automation.js';
@@ -89,6 +90,10 @@ const DIST_DIR = path.join(PROJECT_ROOT, 'dist');
 export function createMossServer() {
   const { db, dbPath, dataDir } = initDatabase();
   initLogger(dataDir);
+  const migratedCount = migratePlaintextSecrets(db);
+  if (migratedCount > 0) {
+    writeLog('info', 'Migrated plaintext secrets to OS safeStorage', `count=${migratedCount}`);
+  }
   writeLog('info', 'MossDesk server initialized', `dataDir=${dataDir}`);
 
   // #14 Automatic Daily Snapshot on first startup each day + 14-snapshot rolling retention
@@ -113,6 +118,8 @@ export function createMossServer() {
     res.writeHead(statusCode, {
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'strict-origin-when-cross-origin',
     });
     res.end(body);
   }
@@ -318,7 +325,7 @@ export function createMossServer() {
       timetableEntries: db.prepare('SELECT * FROM timetable_entries ORDER BY day_of_week ASC, start_period ASC, id ASC').all(),
       notes,
       latestReview,
-      settings,
+      settings: sanitizeSettingsForClient(settings),
       aiConfigured: isAiConfigured(settings),
       recordedDays: getRecordedDays(db),
       heatmap: { year, month, days: getMonthHeatmap(db, year, month) },
@@ -349,7 +356,29 @@ export function createMossServer() {
     }
 
     const mime = guessMimeType(target);
-    res.writeHead(200, { 'Content-Type': mime });
+    const headers = {
+      'Content-Type': mime,
+      'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'strict-origin-when-cross-origin',
+    };
+    if (String(mime).startsWith('text/html')) {
+      headers['X-Frame-Options'] = 'SAMEORIGIN';
+      headers['Content-Security-Policy'] = [
+        "default-src 'self'",
+        "script-src 'self'",
+        "style-src 'self' 'unsafe-inline'",
+        "img-src 'self' data: blob: https: http:",
+        "font-src 'self' data:",
+        "media-src 'self' blob: https: http:",
+        "connect-src 'self' http://127.0.0.1:* http://localhost:* https:",
+        "worker-src 'self' blob:",
+        "frame-src 'self' blob: data: https://player.bilibili.com https://www.bilibili.com",
+        "object-src 'none'",
+        "base-uri 'self'",
+        "form-action 'self'",
+      ].join('; ');
+    }
+    res.writeHead(200, headers);
     fs.createReadStream(target).pipe(res);
   }
 

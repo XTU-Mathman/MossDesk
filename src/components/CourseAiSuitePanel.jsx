@@ -20,6 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import { renderMermaidToSvg } from '../utils/mermaidLoader.js';
+import { sanitizeSvg } from '../utils/sanitizeHtml.js';
 import { api } from '../api.js';
 import { renderMarkdownWithLatex } from '../utils/renderMarkdown.js';
 
@@ -521,7 +522,7 @@ export default function CourseAiSuitePanel({
                 <div
                   className="p-2 rounded-lg bg-white overflow-x-auto border"
                   style={{ borderColor: 'var(--desk-border)' }}
-                  dangerouslySetInnerHTML={{ __html: mermaidSvg }}
+                  dangerouslySetInnerHTML={{ __html: sanitizeSvg(mermaidSvg) }}
                 />
               )}
 

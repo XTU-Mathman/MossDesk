@@ -1,6 +1,7 @@
 import { marked } from 'marked';
 import katex from 'katex';
 import 'katex/contrib/mhchem';
+import { sanitizeHtml } from './sanitizeHtml.js';
 import hljs from 'highlight.js/lib/core';
 import javascript from 'highlight.js/lib/languages/javascript';
 import typescript from 'highlight.js/lib/languages/typescript';
@@ -107,13 +108,13 @@ export function renderSingleFormula(expr = '', displayMode = true, extraMacros =
   const cleaned = String(expr || '').trim();
   if (!cleaned) return '';
   try {
-    return katex.renderToString(cleaned, {
+    return sanitizeHtml(katex.renderToString(cleaned, {
       displayMode,
       throwOnError: false,
       strict: 'ignore',
       trust: false,
       macros: { ...BASE_MACROS, ...extraMacros },
-    });
+    }));
   } catch {
     return `<code class="katex-fallback">${escapeHtml(cleaned)}</code>`;
   }
@@ -402,6 +403,9 @@ export function renderMarkdownWithLatex(rawInput = '') {
   html = html.replace(/<p>\s*MOSSMATHBLOCK(\d+)ENDMATH\s*<\/p>/g, (_m, idx) => mathBlockPlaceholders[Number(idx)] ?? '');
   html = html.replace(/MOSSMATHBLOCK(\d+)ENDMATH/g, (_m, idx) => mathBlockPlaceholders[Number(idx)] ?? '');
   html = html.replace(/MOSSMATHINLINE(\d+)ENDMATH/g, (_m, idx) => mathInlinePlaceholders[Number(idx)] ?? '');
+
+  // 13. Final DOMPurify HTML/SVG/MathML sanitization (#5.3)
+  html = sanitizeHtml(html);
 
   return { html, toc, footnotes: footnoteDefs, xrefs: Object.fromEntries(xrefIndex.entries()) };
 }
