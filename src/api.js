@@ -85,6 +85,10 @@ function getDeletePromptInfo(path = '', options = {}) {
   return { title: '确认删除', message: '确定要删除这项内容吗？' };
 }
 
+/**
+ * @param {string} path
+ * @param {any} [options]
+ */
 async function request(path, options = {}) {
   const { skipConfirm = false, ...fetchOptions } = options;
   if (!skipConfirm) {
@@ -92,6 +96,7 @@ async function request(path, options = {}) {
     if (prompt) {
       const ok = await requestConfirm(prompt);
       if (!ok) {
+        /** @type {any} */
         const err = new Error('已取消删除');
         err.isCancelled = true;
         throw err;
@@ -104,6 +109,7 @@ async function request(path, options = {}) {
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
+    /** @type {any} */
     const err = new Error(data.error || `请求失败 (${res.status})`);
     err.needsConfig = Boolean(data.needsConfig);
     throw err;
@@ -243,6 +249,10 @@ export const api = {
   deleteFocusSession: (id) => request(`/api/focus/sessions/${id}`, { method: 'DELETE' }),
   runFocusAiCoach: () => request('/api/focus/ai-coach', { method: 'POST', body: '{}' }),
 
+  /**
+   * @param {File} file
+   * @param {{ moduleName?: string, category?: string, folderId?: number, onProgress?: (pct: number) => void }} [opts]
+   */
   uploadFile(file, { moduleName = '学习', category = 'auto', folderId = 0, onProgress } = {}) {
     if (typeof onProgress === 'function' && typeof XMLHttpRequest !== 'undefined') {
       return new Promise((resolve, reject) => {

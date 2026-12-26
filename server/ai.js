@@ -4,93 +4,15 @@ import { getSettingsMap, getTodayStr, getWeekBounds } from './db.js';
 import { buildBookContextSliceAsync, extractFullTextForFile } from './bookText.js';
 import { parseOfficeFilePreview } from './officePreview.js';
 
-export function isLocalEndpoint(baseUrl = '') {
-  return /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?/i.test(String(baseUrl).trim());
-}
+import {
+  isLocalEndpoint,
+  isAiConfigured,
+  makeAiConfigError,
+  callChatCompletions,
+  testAiConnection,
+} from './ai/client.js';
 
-export function isAiConfigured(settings) {
-  const baseUrl = (settings.ai_base_url || '').trim();
-  const apiKey = (settings.ai_api_key || '').trim();
-  if (!baseUrl) return false;
-  return Boolean(apiKey) || isLocalEndpoint(baseUrl);
-}
-
-function buildCompletionsUrl(baseUrl) {
-  const trimmed = String(baseUrl || '').trim().replace(/\/+$/, '');
-  if (trimmed.endsWith('/chat/completions')) return trimmed;
-  return `${trimmed}/chat/completions`;
-}
-
-export async function callChatCompletions({ baseUrl, apiKey, model, messages, temperature = 0.5, maxTokens = 1200 }) {
-  const url = buildCompletionsUrl(baseUrl);
-  const headers = { 'Content-Type': 'application/json' };
-  if (apiKey && apiKey.trim()) {
-    headers.Authorization = `Bearer ${apiKey.trim()}`;
-  }
-
-  let res;
-  try {
-    res = await fetch(url, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({
-        model: model || 'deepseek-chat',
-        messages,
-        temperature,
-        max_tokens: maxTokens,
-      }),
-      signal: AbortSignal.timeout(45000),
-    });
-  } catch (err) {
-    throw new Error(`无法连接到 AI 接口（${url}）：${err.message}`);
-  }
-
-  const rawText = await res.text();
-  if (!res.ok) {
-    if (res.status === 401 || res.status === 403) {
-      throw new Error('API Key 无效或无权限，请检查「设置 -> AI 接口配置」。');
-    }
-    if (res.status === 404) {
-      throw new Error('AI 接口地址或模型名称不正确（404），请确认 Base URL（通常以 /v1 结尾）和模型名。');
-    }
-    if (res.status === 429) {
-      throw new Error('AI 接口触发频率限制或余额不足（429），请稍后重试。');
-    }
-    throw new Error(`AI 接口返回异常（HTTP ${res.status}）：${rawText.slice(0, 220)}`);
-  }
-
-  let data;
-  try {
-    data = JSON.parse(rawText);
-  } catch {
-    throw new Error('AI 接口返回的不是有效的 JSON 格式。');
-  }
-
-  const content = data?.choices?.[0]?.message?.content;
-  if (!content) {
-    throw new Error('AI 接口返回内容为空。');
-  }
-  return String(content).trim();
-}
-
-export async function testAiConnection({ baseUrl, apiKey, model }) {
-  if (!baseUrl || !baseUrl.trim()) {
-    throw new Error('请填写接口地址（Base URL）');
-  }
-  if (!apiKey?.trim() && !isLocalEndpoint(baseUrl)) {
-    throw new Error('请填写 API Key（本地 Ollama 地址可留空）');
-  }
-  const t0 = Date.now();
-  const reply = await callChatCompletions({
-    baseUrl,
-    apiKey,
-    model,
-    messages: [{ role: 'user', content: '请只回复“连接正常”四个字。' }],
-    temperature: 0,
-    maxTokens: 24,
-  });
-  return { ok: true, reply, latencyMs: Date.now() - t0 };
-}
+export { isLocalEndpoint, isAiConfigured, callChatCompletions, testAiConnection };
 
 function extractJsonFromText(text) {
   const cleaned = String(text || '').trim();
@@ -221,8 +143,7 @@ export async function generateWeeklyReview(db) {
 export async function breakdownTasksWithAi(db, promptText, targetDate = getTodayStr()) {
   const settings = getSettingsMap(db);
   if (!isAiConfigured(settings)) {
-    const err = new Error('尚未配置 AI API Key。请点击右上角「设置」填写接口地址和 Key（或填本地 Ollama 地址）后再使用 AI 任务拆解。');
-    err.needsConfig = true;
+    const err = makeAiConfigError('尚未配置 AI API Key。请点击右上角「设置」填写接口地址和 Key（或填本地 Ollama 地址）后再使用 AI 任务拆解。');
     throw err;
   }
 
@@ -265,8 +186,7 @@ export async function breakdownTasksWithAi(db, promptText, targetDate = getToday
 export async function summarizeFileWithAi(db, dataDir, fileId) {
   const settings = getSettingsMap(db);
   if (!isAiConfigured(settings)) {
-    const err = new Error('尚未配置 AI API Key。请点击右上角「设置」填写接口地址和 Key 后再提取文件摘要。');
-    err.needsConfig = true;
+    const err = makeAiConfigError('尚未配置 AI API Key。请点击右上角「设置」填写接口地址和 Key 后再提取文件摘要。');
     throw err;
   }
 
@@ -299,8 +219,7 @@ export async function summarizeFileWithAi(db, dataDir, fileId) {
 export async function chatWithAi(db, dataDir, userMessage, history = [], sources = { tasks: true, notes: true, files: true }) {
   const settings = getSettingsMap(db);
   if (!isAiConfigured(settings)) {
-    const err = new Error('尚未配置 AI API Key。请先点击右上角「设置」配置你的模型接口（支持 DeepSeek、通义千问、Kimi、Gemini 或本地 Ollama）。');
-    err.needsConfig = true;
+    const err = makeAiConfigError('尚未配置 AI API Key。请先点击右上角「设置」配置你的模型接口（支持 DeepSeek、通义千问、Kimi、Gemini 或本地 Ollama）。');
     throw err;
   }
 
@@ -386,8 +305,7 @@ export async function chatWithAi(db, dataDir, userMessage, history = [], sources
 export async function chatWithBookAi(db, dataDir, bookId, payload = {}) {
   const settings = getSettingsMap(db);
   if (!isAiConfigured(settings)) {
-    const err = new Error('尚未配置 AI 接口和 API Key。点击下方按钮去「设置 → AI 接口配置」填好 Key（或连本机 Ollama）即可边读边问。');
-    err.needsConfig = true;
+    const err = makeAiConfigError('尚未配置 AI 接口和 API Key。点击下方按钮去「设置 → AI 接口配置」填好 Key（或连本机 Ollama）即可边读边问。');
     throw err;
   }
 
@@ -511,8 +429,7 @@ export async function chatWithBookAi(db, dataDir, bookId, payload = {}) {
 export async function translateWithBookAi(db, bookId, payload = {}) {
   const settings = getSettingsMap(db);
   if (!isAiConfigured(settings)) {
-    const err = new Error('尚未配置 AI 接口，请先在右上角「设置」中配置 AI API Key 或本地 Ollama 后使用学术翻译与双语对照。');
-    err.needsConfig = true;
+    const err = makeAiConfigError('尚未配置 AI 接口，请先在右上角「设置」中配置 AI API Key 或本地 Ollama 后使用学术翻译与双语对照。');
     throw err;
   }
 
@@ -600,8 +517,7 @@ export async function translateWithBookAi(db, bookId, payload = {}) {
 export async function generateBookStudyCard(db, dataDir, bookId, payload = {}) {
   const settings = getSettingsMap(db);
   if (!isAiConfigured(settings)) {
-    const err = new Error('尚未配置 AI 接口，请先在右上角「设置」中配置 AI API Key 或本地 Ollama 后生成章节速览与思维导图。');
-    err.needsConfig = true;
+    const err = makeAiConfigError('尚未配置 AI 接口，请先在右上角「设置」中配置 AI API Key 或本地 Ollama 后生成章节速览与思维导图。');
     throw err;
   }
 
@@ -673,8 +589,7 @@ export async function generateBookStudyCard(db, dataDir, bookId, payload = {}) {
 export async function chatWithCourseAi(db, courseId, payload = {}) {
   const settings = getSettingsMap(db);
   if (!isAiConfigured(settings)) {
-    const err = new Error('尚未配置 AI 接口和 API Key，请先在右上角「设置」中配置后使用课程 AI 助教。');
-    err.needsConfig = true;
+    const err = makeAiConfigError('尚未配置 AI 接口和 API Key，请先在右上角「设置」中配置后使用课程 AI 助教。');
     throw err;
   }
 
@@ -953,8 +868,7 @@ export async function runCourseAiTool(db, courseId, payload = {}) {
 
   const settings = getSettingsMap(db);
   if (!isAiConfigured(settings)) {
-    const err = new Error('尚未配置 AI 接口和 API Key，请先在右上角「设置」中配置后再使用课程 AI 工具。');
-    err.needsConfig = true;
+    const err = makeAiConfigError('尚未配置 AI 接口和 API Key，请先在右上角「设置」中配置后再使用课程 AI 工具。');
     throw err;
   }
 
@@ -1181,8 +1095,7 @@ export async function runCourseAiTool(db, courseId, payload = {}) {
 export async function runEnglishAi(db, payload = {}) {
   const settings = getSettingsMap(db);
   if (!isAiConfigured(settings)) {
-    const err = new Error('尚未配置 AI 接口和 API Key，请先在右上角「设置」中配置后使用英语 AI 精批与导师功能。');
-    err.needsConfig = true;
+    const err = makeAiConfigError('尚未配置 AI 接口和 API Key，请先在右上角「设置」中配置后使用英语 AI 精批与导师功能。');
     throw err;
   }
 
@@ -1670,7 +1583,7 @@ function localClassifyFile(file, content, customGroups, folders) {
     [/笔记|复习|重点|考点|讲义|课件|题库/, '学习笔记'],
   ];
   for (const [re, label] of rules) {
-    if (re.test(sample) && !tags.includes(label)) tags.push(label);
+    if (re instanceof RegExp && re.test(sample) && !tags.includes(String(label))) tags.push(String(label));
     if (tags.length >= 3) break;
   }
 

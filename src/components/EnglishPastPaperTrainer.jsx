@@ -476,20 +476,7 @@ export default function EnglishPastPaperTrainer({
                           <span key={ti} onClick={() => handleWordLookup(tok)} className="cursor-pointer rounded px-0.5 hover:bg-emerald-500/20">
                             {tok}
                           </span>
-                        ) : q.type === 'fill' ? (
-                        <input
-                          type="text"
-                          disabled={submitted}
-                          value={picked || ''}
-                          onChange={(e) => { setTimerActive(true); setAnswers((p) => ({ ...p, [qi]: e.target.value })); }}
-                          placeholder="输入英文单词或简短答案..."
-                          className="w-full px-2.5 py-1.5 rounded-lg border outline-none text-xs"
-                          style={{
-                            backgroundColor: submitted ? (ok ? '#e7f4e4' : '#fdecec') : 'var(--desk-card)',
-                            borderColor: submitted ? (ok ? '#4b7339' : '#c55b5b') : 'var(--desk-border)',
-                          }}
-                        />
-                      ) : (
+                        ) : (
                           <span key={ti}>{tok}</span>
                         ),
                       )}

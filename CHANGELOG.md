@@ -2,6 +2,29 @@
 
 All notable changes to **MossDesk** are documented in this file.
 
+## [1.5.1] - 2026-12-26 — ESLint & TypeScript `checkJs` Gates, Modular Backend Routes & Bug Fixes
+
+### 1. Automated ESLint & React Hooks CI Gate (`eslint.config.js`, `.github/workflows/ci.yml`)
+- Added ESLint flat config enforcing `no-undef` and `react-hooks/rules-of-hooks` as errors (`npm run lint`) and integrated it into GitHub Actions CI.
+- **Real Bug Fixed (`src/components/EnglishPastPaperTrainer.jsx`)**: Removed a stray `q.type === 'fill'` JSX branch inside the passage word renderer that caused undefined reference errors (`q`, `picked`, `qi`, `ok`).
+
+### 2. Progressive TypeScript `checkJs: true` Gate (`tsconfig.json`)
+- Added `tsconfig.json` (`npm run typecheck`) with `checkJs: true` covering `src/api.js`, `src/constants.js`, `src/utils/mermaidLoader.js`, `src/utils/posterGenerator.js`, and all 12 `server/routes/*` modules, wired into CI.
+- **Real Bug Fixed (`server/routes/mistakes.js`)**: Fixed `callChatCompletions` invocation signature mismatch in the AI variation generator so it properly loads `getSettingsMap(db)` and passes the structured options object.
+- Added JSDoc type annotations across `src/api.js`, `src/constants.js`, `server/routes/achievements.js`, `server/bookText.js`, and `server/ai.js`.
+
+### 3. Backend Route Decomposition (`server/index.js` 3,942 → 3,180 lines)
+- Extracted 4 focused route modules out of `server/index.js`:
+  - `server/routes/tasksGoals.js` — Task Sets, templates, goal snapshots, Tasks CRUD, batch actions, Goals
+  - `server/routes/notes.js` — Knowledge Base Notes CRUD & disk `.md` sync
+  - `server/routes/settingsBackup.js` — Settings, wallpaper management, backup snapshot & export
+  - `server/routes/aiTranslate.js` — AI review/chat/breakdown/summarize, File AI suite, ZIP preview, 4-language AI polish translator
+
+### 4. High-Cohesion Helper Extraction from Large Modules
+- Extracted `server/ai/client.js` (`isLocalEndpoint`, `isAiConfigured`, `makeAiConfigError`, `callChatCompletions`, `testAiConnection`), replacing 9 duplicated manual `needsConfig` error blocks in `server/ai.js`.
+- Extracted `src/components/reader/readerConstants.js` from `src/components/BookReaderModal.jsx`.
+- Extracted `src/components/vault/vaultUtils.js` from `src/components/FileVaultView.jsx`.
+
 ## [1.5.0] - 2026-12-26 — Unified UI Design Kit, Keep-Alive LRU, KaTeX/PDF Memory Optimization, VirtualList & Perf Budgets
 
 ### 1. Unified Design Tokens & UI Component Kit (`src/components/ui/`)

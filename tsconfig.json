@@ -1,0 +1,42 @@
+{
+  "compilerOptions": {
+    "target": "ES2024",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "strict": false,
+    "noImplicitAny": false,
+    "strictNullChecks": false,
+    "esModuleInterop": true,
+    "resolveJsonModule": true,
+    "jsx": "react-jsx",
+    "types": ["node"]
+  },
+  "include": [
+    "src/api.js",
+    "src/constants.js",
+    "src/utils/mermaidLoader.js",
+    "src/utils/posterGenerator.js",
+    "server/routes/achievements.js",
+    "server/routes/annotations.js",
+    "server/routes/automation.js",
+    "server/routes/healthTrash.js",
+    "server/routes/literature.js",
+    "server/routes/mistakes.js",
+    "server/routes/semanticSearch.js",
+    "server/routes/system.js",
+    "server/routes/tags.js",
+    "server/routes/timeline.js",
+    "server/routes/timetable.js",
+    "server/routes/webClipper.js"
+  ],
+  "exclude": [
+    "node_modules",
+    "dist",
+    "release",
+    "data"
+  ]
+}

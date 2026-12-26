@@ -146,6 +146,10 @@ function getRankTitle(level) {
   return '苔原初芽探索者';
 }
 
+/**
+ * @param {any} db
+ * @param {{ scope?: string, year?: string | number, month?: string | number }} [opts]
+ */
 export function buildAchievementsReport(db, { scope = 'year', year, month } = {}) {
   const today = getTodayStr();
   const safeScope = ['month', 'year', 'all'].includes(scope) ? scope : 'year';

@@ -1,6 +1,6 @@
 {
   "name": "mossdesk",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "private": true,
   "type": "module",
   "main": "electron/main.mjs",
@@ -14,6 +14,8 @@
     "start:server": "node server/index.js",
     "test": "node scripts/test-suite.mjs",
     "test:e2e": "node scripts/e2e-suite.mjs",
+    "lint": "eslint src server electron scripts vite.config.js",
+    "typecheck": "tsc -p tsconfig.json",
     "dist:win": "vite build && electron-builder --win nsis portable"
   },
   "build": {
@@ -73,11 +75,17 @@
     "react-dom": "^19.1.0"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "@tailwindcss/vite": "^4.1.4",
+    "@types/node": "^26.6.12",
     "@vitejs/plugin-react": "^4.4.1",
     "electron": "^45.7.0",
     "electron-builder": "^26.18.0",
+    "eslint": "^10.17.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "globals": "^17.15.1",
     "tailwindcss": "^4.1.4",
+    "typescript": "^7.1.2",
     "vite": "^6.3.2"
   }
 }

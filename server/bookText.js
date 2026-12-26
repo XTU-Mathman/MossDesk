@@ -47,7 +47,7 @@ async function extractPdfTextFromDisk(absPath) {
     const tc = await page.getTextContent();
     let pageStr = '';
     for (const item of tc.items) {
-      if (typeof item.str === 'string') {
+      if ('str' in item && typeof item.str === 'string') {
         pageStr += item.str;
         if (item.hasEOL) pageStr += '\n';
         else pageStr += ' ';
@@ -59,7 +59,7 @@ async function extractPdfTextFromDisk(absPath) {
     }
   }
 
-  try { await doc.destroy(); } catch { /* ignore */ }
+  try { await /** @type {any} */ (doc).destroy(); } catch { /* ignore */ }
   return { text: parts.join('\n\n'), pageCount: doc.numPages };
 }
 

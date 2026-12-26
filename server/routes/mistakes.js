@@ -1,4 +1,4 @@
-import { getTodayStr } from '../db.js';
+import { getSettingsMap, getTodayStr } from '../db.js';
 import { callChatCompletions, isAiConfigured } from '../ai.js';
 import { recordTrashItem } from './healthTrash.js';
 
@@ -220,7 +220,8 @@ export async function handleMistakeRoutes({ req, res, pathname, method, url, db,
     const id = Number(aiMatch[1]);
     const item = db.prepare('SELECT * FROM smart_mistakes WHERE id = ?').get(id);
     if (!item) return sendJson(res, 404, { error: '错题不存在' }), true;
-    const configured = isAiConfigured(db);
+    const settings = getSettingsMap(db);
+    const configured = isAiConfigured(settings);
     let variationMd = '';
     let aiMode = 'local';
 
@@ -239,8 +240,14 @@ export async function handleMistakeRoutes({ req, res, pathname, method, url, db,
           item.correct_answer ? `正确答案：${item.correct_answer}` : '',
           item.explanation ? `已有解析：${item.explanation}` : '',
         ].filter(Boolean).join('\n');
-        const out = await callChatCompletions(db, [{ role: 'user', content: prompt }], { maxTokens: 900 });
-        variationMd = String(out?.text || out?.content || out || '').trim();
+        const out = await callChatCompletions({
+          baseUrl: settings.ai_base_url,
+          apiKey: settings.ai_api_key,
+          model: settings.ai_model,
+          messages: [{ role: 'user', content: prompt }],
+          maxTokens: 900,
+        });
+        variationMd = String(out || '').trim();
         aiMode = 'ai';
       } catch {
         variationMd = '';
