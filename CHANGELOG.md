@@ -2,6 +2,36 @@
 
 All notable changes to **MossDesk** are documented in this file.
 
+## [1.6.0] - 2026-12-27 — Hybrid Vector RAG, Streaming AI Agent, LAN Mobile PWA, Auto-Updater, Route Decomposition & Installer Slimming
+
+### 1. True Hybrid Vector RAG (`server/ai/embeddings.js`, `server/routes/semanticSearch.js`)
+- Added `rag_embeddings` SQLite table with SHA-1 `content_hash` incremental indexing (`GET /api/search/semantic/stats`, `POST /api/search/semantic/index`).
+- Supports OpenAI / SiliconFlow / DashScope / Ollama `/v1/embeddings` with pure-JS `cosineSimilarity` and **Reciprocal Rank Fusion (RRF)** blending BM25 + dense vector rankings (graceful offline BM25 fallback when unconfigured).
+- Exported shared `runSemanticSearch()` core reused by both HTTP API and AI Agent tools; added RRF/`混合`/`向量` badges and vector index sync button in `SearchModal.jsx`, plus optional custom Embedding settings in `SettingsModal.jsx`.
+
+### 2. Unified AI Streaming Layer & 7-Tool Workbench Agent (`server/ai/client.js`, `server/ai/agent.js`, `server/routes/aiAgent.js`)
+- Added `streamChatCompletions()` (SSE token deltas + streamed `tool_calls` + `AbortSignal`) and client helper `src/utils/aiStream.js`.
+- Added unified `POST /api/ai/stream` SSE endpoint supporting `mode: 'chat' | 'rag' | 'agent'`.
+- Implemented 7 safe workbench tools (`search_knowledge`, `list_tasks`, `create_task`, `create_note`, `get_today_timeline`, `get_focus_stats`, `list_due_mistakes`) with a 4-round loop guard, graceful fallback for non-tool models, live execution status cards and stop button in `AiDrawer.jsx`, and auto-refresh on mutations.
+
+### 3. Opt-in LAN Mobile Companion PWA (`server/routes/mobileLan.js`, `public/mobile.html`)
+- Default-OFF dedicated companion HTTP listener (`0.0.0.0:<port>`, default `3848`) keeping the primary desktop backend strictly on `127.0.0.1`.
+- Inline QR SVG pairing (`qrcode`), 6-digit PIN with rate limiting and constant-time comparison, encrypted `lan_token` bearer auth (revoked immediately on PIN reset), and installable PWA (`manifest.webmanifest`, `sw.js`).
+- Mobile views for today's tasks (add/toggle), today's timetable/focus KPIs, and quick-capture memos saved directly to Knowledge Base「手机闪念」and synced `.md` files.
+
+### 4. Backend Route Decomposition & Maintainability (`server/index.js` 3,219 → 558 lines)
+- Extracted 5 major route modules (**24 modules total** in `server/routes/`): `books.js`, `courses.js`, `files.js`, `english.js`, and `focus.js` (with proper return propagation across all 79 `return sendJson(...)` and 105 early returns).
+- Added shared validation/error helpers (`server/utils/httpHelpers.js`), expanded `tsconfig.json` `checkJs` coverage, and fixed `no-use-before-define` warnings in `GlobalTagsModal.jsx` and `CoursesView.jsx`.
+
+### 5. `electron-updater` & Dramatic Installer Slimming (`electron/updater.mjs`, `package.json`)
+- Integrated `electron-updater` with IPC bridge (`checkForUpdate`, `downloadUpdate`, `installUpdate`, `onUpdaterEvent`) and GitHub publish metadata, wired seamlessly into `SettingsModal.jsx`.
+- Trimmed `electronLanguages` to `["zh-CN", "en-US"]` (**55 → 2** `.pak` files, **`48.82 MB → 1.14 MB`**) and excluded frontend-only bundled dependencies from `app.asar` (**`337.80 MB → 79.71 MB`**, −76.4%), cutting `MossDesk Setup.exe` by **~51.6 MB (−22.9%)** and `MossDesk.exe` portable by **~34.1 MB (−19.9%)**, with `dist:win` **31% faster**.
+
+### 6. Automated Quality Gates (6 Layers)
+- Added native `node --test` unit tests (`scripts/unit.test.mjs`) and legacy v1.0 SQLite migration idempotency test (`scripts/test-migrations.mjs`) via `npm run test:unit` (5/5), integrated into `.github/workflows/ci.yml`.
+- Expanded API/Security/Agent/LAN regression suite (`scripts/test-suite.mjs`) to **13/13 suites** (fixed `timetable_entries` `title` column bug caught by Suite 13).
+- Expanded headless Chromium E2E suite (`scripts/e2e-suite.mjs`) to **10/10 assertions** including real UI write-and-reload persistence journeys.
+
 ## [1.5.2] - 2026-12-26 — Security Hardening: Electron Sandbox Isolation, `safeStorage` Encryption, DOMPurify & CSP
 
 ### 1. Electron Window Isolation & Minimal Preload Bridge (`electron/main.mjs`, `electron/mini-preload.cjs`)

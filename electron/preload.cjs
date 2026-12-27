@@ -29,4 +29,12 @@ contextBridge.exposeInMainWorld('mossDesktop', {
     ipcRenderer.on('focus:mini-action', handler);
     return () => ipcRenderer.removeListener('focus:mini-action', handler);
   },
+  checkForUpdate: () => ipcRenderer.invoke('updater:check'),
+  downloadUpdate: () => ipcRenderer.invoke('updater:download'),
+  installUpdate: () => ipcRenderer.invoke('updater:install'),
+  onUpdaterEvent: (callback) => {
+    const handler = (_event, payload) => callback(payload);
+    ipcRenderer.on('updater:event', handler);
+    return () => ipcRenderer.removeListener('updater:event', handler);
+  },
 });

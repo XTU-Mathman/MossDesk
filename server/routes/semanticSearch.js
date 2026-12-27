@@ -3,6 +3,13 @@ import { getSettingsMap } from '../db.js';
 import { resolveSafeDataPath } from '../storage.js';
 import { decodeTextBuffer } from '../ebook.js';
 import { callChatCompletions, isAiConfigured } from '../ai.js';
+import {
+  cosineSimilarity,
+  embedTexts,
+  getEmbeddingConfig,
+  hashChunkContent,
+  reciprocalRankFusion,
+} from '../ai/embeddings.js';
 
 const SYNONYM_GROUPS = [
   ['偏微分方程', '数理方程', '数学物理方程', 'pde', '波动方程', '热传导方程', '拉普拉斯方程'],
@@ -106,17 +113,7 @@ function buildExcerpt(text = '', query = '') {
   return `${bestPos > 0 ? '…' : ''}${slice}${bestPos + 220 < clean.length ? '…' : ''}`;
 }
 
-export async function handleSemanticSearchRoutes({ req, res, pathname, method, db, dataDir, sendJson, readJsonBody }) {
-  if (method !== 'POST' || pathname !== '/api/search/semantic') return false;
-
-  const t0 = Date.now();
-  const body = await readJsonBody(req);
-  const query = String(body.query || '').trim();
-  if (!query) return sendJson(res, 400, { error: '请输入要检索的自然语言问题或关键词' }), true;
-  const scope = ['all', 'files', 'notes'].includes(body.scope) ? body.scope : 'all';
-  const topK = Math.max(1, Math.min(20, Number(body.topK) || 12));
-  const withAiAnswer = Boolean(body.withAiAnswer);
-
+function collectRagChunks(db, dataDir, scope = 'all') {
   const chunks = [];
 
   // 1. Collect Files & PDF Annotations
@@ -141,8 +138,9 @@ export async function handleSemanticSearchRoutes({ req, res, pathname, method, d
       const metaHead = [f.original_name, f.module, f.tags_json, f.ai_summary, f.notes].filter(Boolean).join(' ');
       const pieces = splitChunks(fullText || metaHead, 420, 80);
       if (!pieces.length) pieces.push(metaHead);
-      for (const p of pieces) {
+      pieces.forEach((p, idx) => {
         chunks.push({
+          chunkKey: `file:${f.id}:${idx}`,
           sourceType: 'file',
           sourceId: f.id,
           fileId: f.id,
@@ -151,7 +149,7 @@ export async function handleSemanticSearchRoutes({ req, res, pathname, method, d
           metaText: metaHead.toLowerCase(),
           text: p,
         });
-      }
+      });
     }
 
     try {
@@ -166,6 +164,7 @@ export async function handleSemanticSearchRoutes({ req, res, pathname, method, d
         const text = [a.quote, a.note].filter(Boolean).join('\n');
         if (!text) continue;
         chunks.push({
+          chunkKey: `annotation:${a.id}:0`,
           sourceType: 'annotation',
           sourceId: a.id,
           fileId: a.file_id,
@@ -184,8 +183,9 @@ export async function handleSemanticSearchRoutes({ req, res, pathname, method, d
     const noteRows = db.prepare('SELECT id, folder, title, content FROM notes ORDER BY id DESC LIMIT 400').all();
     for (const n of noteRows) {
       const pieces = splitChunks(n.content || n.title, 420, 80);
-      for (const p of pieces) {
+      pieces.forEach((p, idx) => {
         chunks.push({
+          chunkKey: `note:${n.id}:${idx}`,
           sourceType: 'note',
           sourceId: n.id,
           title: n.title,
@@ -193,7 +193,7 @@ export async function handleSemanticSearchRoutes({ req, res, pathname, method, d
           metaText: `${n.title} ${n.folder || ''}`.toLowerCase(),
           text: p,
         });
-      }
+      });
     }
     if (scope === 'all') {
       try {
@@ -206,6 +206,7 @@ export async function handleSemanticSearchRoutes({ req, res, pathname, method, d
           const text = [bn.quote, bn.note].filter(Boolean).join('\n');
           if (!text) continue;
           chunks.push({
+            chunkKey: `book_note:${bn.id}:0`,
             sourceType: 'book_note',
             sourceId: bn.id,
             bookId: bn.book_id,
@@ -223,6 +224,7 @@ export async function handleSemanticSearchRoutes({ req, res, pathname, method, d
         for (const cn of cnRows) {
           if (!cn.content) continue;
           chunks.push({
+            chunkKey: `course_note:${cn.id}:0`,
             sourceType: 'course_note',
             sourceId: cn.id,
             courseId: cn.course_id,
@@ -236,7 +238,23 @@ export async function handleSemanticSearchRoutes({ req, res, pathname, method, d
     }
   }
 
-  // 3. Build TF-IDF + BM25 Hybrid Index over chunks
+  return chunks;
+}
+
+/**
+ * Reusable hybrid BM25 + Dense Vector RRF semantic search (#6.1).
+ * Exported so both HTTP endpoints and AI Agent tools (#6.4) share the exact same retrieval core.
+ * @param {{ db: import('node:sqlite').DatabaseSync, dataDir: string, query: string, scope?: string, topK?: number, withAiAnswer?: boolean }} opts
+ */
+export async function runSemanticSearch({ db, dataDir, query, scope = 'all', topK = 12, withAiAnswer = false }) {
+  const t0 = Date.now();
+  const safeScope = ['all', 'files', 'notes'].includes(scope) ? scope : 'all';
+  const safeTopK = Math.max(1, Math.min(20, Number(topK) || 12));
+  const chunks = collectRagChunks(db, dataDir, safeScope);
+  const settings = getSettingsMap(db);
+  const embCfg = getEmbeddingConfig(settings);
+
+  // 3A. Build TF-IDF + BM25 Lexical Ranking
   const baseQueryTokens = tokenize(query);
   const qMap = expandQueryTerms(baseQueryTokens, query);
   const df = new Map();
@@ -256,7 +274,7 @@ export async function handleSemanticSearchRoutes({ req, res, pathname, method, d
   const b = 0.75;
   const qLower = query.toLowerCase();
 
-  const scored = [];
+  const bm25Ranked = [];
   for (let i = 0; i < chunks.length; i++) {
     const ch = chunks[i];
     const doc = tokenizedDocs[i];
@@ -276,46 +294,92 @@ export async function handleSemanticSearchRoutes({ req, res, pathname, method, d
     }
 
     if (bm25 <= 0) continue;
-
-    // Exact phrase & title/meta boosts
     if (ch.text.toLowerCase().includes(qLower)) bm25 *= 1.45;
     if (ch.metaText.includes(qLower)) bm25 *= 1.3;
     const coverage = totalQWeight > 0 ? matchedWeight / totalQWeight : 0;
-    const finalScore = bm25 * (0.65 + 0.35 * coverage);
-    scored.push({ ch, score: finalScore });
+    bm25Ranked.push({ key: ch.chunkKey, item: ch, score: bm25 * (0.65 + 0.35 * coverage) });
+  }
+  bm25Ranked.sort((a, b) => b.score - a.score);
+
+  // 3B. Optional Dense Vector Cosine Ranking + RRF Hybrid Fusion
+  let retrievalMode = 'bm25';
+  let indexedVectors = 0;
+  /** @type {Array<{ item: any, score: number, matchSource: string, vecSim?: number }>} */
+  let fused = [];
+
+  try {
+    const countRow = db.prepare('SELECT COUNT(*) AS c FROM rag_embeddings').get();
+    indexedVectors = Number(countRow?.c || 0);
+  } catch { /* ignore */ }
+
+  if (indexedVectors > 0 && embCfg.configured) {
+    try {
+      const vecRows = db.prepare('SELECT chunk_key, vector_json FROM rag_embeddings WHERE model = ?').all(embCfg.model);
+      if (vecRows.length > 0) {
+        const chunkByKey = new Map(chunks.map((c) => [c.chunkKey, c]));
+        const [queryVec] = await embedTexts({
+          baseUrl: embCfg.baseUrl,
+          apiKey: embCfg.apiKey,
+          model: embCfg.model,
+          texts: [query],
+          timeoutMs: 8000,
+        });
+        if (queryVec?.length) {
+          const vectorRanked = [];
+          for (const vr of vecRows) {
+            const ch = chunkByKey.get(vr.chunk_key);
+            if (!ch) continue;
+            let vec;
+            try { vec = JSON.parse(String(vr.vector_json || '[]')); } catch { continue; }
+            const sim = cosineSimilarity(queryVec, vec);
+            if (sim > 0.12) vectorRanked.push({ key: vr.chunk_key, item: ch, score: sim });
+          }
+          vectorRanked.sort((a, b) => b.score - a.score);
+          if (vectorRanked.length > 0) {
+            fused = reciprocalRankFusion(bm25Ranked.slice(0, 40), vectorRanked.slice(0, 40));
+            retrievalMode = 'hybrid-rrf';
+          }
+        }
+      }
+    } catch {
+      // Graceful fallback to pure BM25
+    }
   }
 
-  scored.sort((a, b) => b.score - a.score);
+  if (retrievalMode !== 'hybrid-rrf') {
+    fused = bm25Ranked.map((x) => ({ item: x.item, score: x.score, matchSource: 'bm25' }));
+  }
 
   // Deduplicate: at most 2 best chunks per source
   const perSourceCount = new Map();
-  const maxScore = scored[0]?.score || 1;
+  const maxScore = fused[0]?.score || 1;
   const results = [];
-  for (const item of scored) {
-    const key = `${item.ch.sourceType}:${item.ch.sourceId}`;
+  for (const entry of fused) {
+    const ch = entry.item;
+    const key = `${ch.sourceType}:${ch.sourceId}`;
     const used = perSourceCount.get(key) || 0;
     if (used >= 2) continue;
     perSourceCount.set(key, used + 1);
-    const relevance = Math.max(15, Math.min(99, Math.round((item.score / maxScore) * 96)));
+    const relevance = Math.max(15, Math.min(99, Math.round((entry.score / maxScore) * 96)));
     results.push({
       rank: results.length + 1,
-      sourceType: item.ch.sourceType,
-      sourceId: item.ch.sourceId,
-      fileId: item.ch.fileId || null,
-      pageNum: item.ch.pageNum || null,
-      title: item.ch.title,
-      location: item.ch.location,
+      sourceType: ch.sourceType,
+      sourceId: ch.sourceId,
+      fileId: ch.fileId || null,
+      pageNum: ch.pageNum || null,
+      title: ch.title,
+      location: ch.location,
       relevance,
-      excerpt: buildExcerpt(item.ch.text, query),
+      matchSource: entry.matchSource,
+      excerpt: buildExcerpt(ch.text, query),
     });
-    if (results.length >= topK) break;
+    if (results.length >= safeTopK) break;
   }
 
   // 4. Optional Grounded AI RAG Answer
   let aiAnswer = '';
   let aiMode = 'none';
   if (withAiAnswer && results.length > 0) {
-    const settings = getSettingsMap(db);
     const topPassages = results.slice(0, 6);
     if (isAiConfigured(settings)) {
       const ctx = topPassages
@@ -348,18 +412,148 @@ export async function handleSemanticSearchRoutes({ req, res, pathname, method, d
     }
     if (aiMode === 'local') {
       aiAnswer = [
-        `根据本地语义索引，为您匹配到 **${results.length} 条**最相关内容（未配置大模型 API 时使用离线摘要模式）：`,
+        `根据本地${retrievalMode === 'hybrid-rrf' ? '混合向量 (RRF)' : '语义'}索引，为您匹配到 **${results.length} 条**最相关内容（未配置大模型 API 时使用离线摘要模式）：`,
         ...topPassages.slice(0, 3).map((r) => `- **[${r.rank}] 《${r.title}》**（${r.location} · 相关度 ${r.relevance}%）：${r.excerpt}`),
       ].join('\n');
     }
   }
 
-  return sendJson(res, 200, {
+  return {
     query,
     totalChunks: chunks.length,
+    indexedVectors,
+    retrievalMode,
+    embeddingModel: embCfg.configured ? embCfg.model : '',
     tookMs: Date.now() - t0,
     results,
     aiAnswer,
     aiMode,
-  }), true;
+  };
+}
+
+export async function handleSemanticSearchRoutes({ req, res, pathname, method, db, dataDir, sendJson, readJsonBody }) {
+  if (method === 'GET' && pathname === '/api/search/semantic/stats') {
+    const chunks = collectRagChunks(db, dataDir, 'all');
+    const settings = getSettingsMap(db);
+    const embCfg = getEmbeddingConfig(settings);
+    let indexedVectors = 0;
+    let indexedModel = '';
+    try {
+      const row = db.prepare('SELECT COUNT(*) AS c, MAX(model) AS m FROM rag_embeddings').get();
+      indexedVectors = Number(row?.c || 0);
+      indexedModel = String(row?.m || '');
+    } catch { /* ignore */ }
+    return sendJson(res, 200, {
+      totalChunks: chunks.length,
+      indexedVectors,
+      indexedModel,
+      embeddingConfigured: embCfg.configured,
+      embeddingModel: embCfg.model,
+      mode: indexedVectors > 0 && embCfg.configured ? 'hybrid-rrf' : 'bm25',
+    }), true;
+  }
+
+  if (method === 'POST' && pathname === '/api/search/semantic/index') {
+    const settings = getSettingsMap(db);
+    const embCfg = getEmbeddingConfig(settings);
+    const chunks = collectRagChunks(db, dataDir, 'all').slice(0, 240);
+    if (!embCfg.configured) {
+      return sendJson(res, 200, {
+        ok: true,
+        mode: 'bm25',
+        indexed: 0,
+        skipped: chunks.length,
+        totalChunks: chunks.length,
+        message: '未配置 Embedding API（可在设置中配置 AI API Key 或本地 Ollama nomic-embed-text），当前使用零成本本地 BM25 混合语义索引。',
+      }), true;
+    }
+
+    const existing = new Map();
+    for (const r of db.prepare('SELECT chunk_key, content_hash, model FROM rag_embeddings').all()) {
+      existing.set(r.chunk_key, r);
+    }
+
+    const toEmbed = [];
+    let skipped = 0;
+    for (const ch of chunks) {
+      const text = `${ch.title}\n${ch.text}`;
+      const hash = hashChunkContent(text);
+      const prev = existing.get(ch.chunkKey);
+      if (prev && prev.content_hash === hash && prev.model === embCfg.model) {
+        skipped += 1;
+        continue;
+      }
+      toEmbed.push({ ch, text, hash });
+    }
+
+    const upsert = db.prepare(`
+      INSERT INTO rag_embeddings (chunk_key, source_type, source_id, content_hash, model, dims, vector_json, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(chunk_key) DO UPDATE SET
+        content_hash = excluded.content_hash,
+        model = excluded.model,
+        dims = excluded.dims,
+        vector_json = excluded.vector_json,
+        updated_at = excluded.updated_at
+    `);
+    const nowIso = new Date().toISOString();
+    let indexed = 0;
+    const batchSize = 16;
+
+    try {
+      for (let i = 0; i < toEmbed.length; i += batchSize) {
+        const batch = toEmbed.slice(i, i + batchSize);
+        const vectors = await embedTexts({
+          baseUrl: embCfg.baseUrl,
+          apiKey: embCfg.apiKey,
+          model: embCfg.model,
+          texts: batch.map((b) => b.text),
+          timeoutMs: 25000,
+        });
+        for (let j = 0; j < batch.length; j++) {
+          const bItem = batch[j];
+          const vec = vectors[j];
+          if (!vec?.length) continue;
+          upsert.run(bItem.ch.chunkKey, bItem.ch.sourceType, bItem.ch.sourceId, bItem.hash, embCfg.model, vec.length, JSON.stringify(vec), nowIso);
+          indexed += 1;
+        }
+      }
+    } catch (err) {
+      return sendJson(res, 200, {
+        ok: false,
+        mode: 'bm25',
+        indexed,
+        skipped,
+        totalChunks: chunks.length,
+        message: `向量索引构建失败，已自动保持 BM25 降级模式：${err?.message || 'Embedding 接口不可用'}`,
+      }), true;
+    }
+
+    const countRow = db.prepare('SELECT COUNT(*) AS c FROM rag_embeddings').get();
+    return sendJson(res, 200, {
+      ok: true,
+      mode: 'hybrid-rrf',
+      model: embCfg.model,
+      indexed,
+      skipped,
+      indexedVectors: Number(countRow?.c || 0),
+      totalChunks: chunks.length,
+      message: `已完成向量索引同步：新增/更新 ${indexed} 段，跳过未变更 ${skipped} 段（模型：${embCfg.model}）`,
+    }), true;
+  }
+
+  if (method !== 'POST' || pathname !== '/api/search/semantic') return false;
+
+  const body = await readJsonBody(req);
+  const query = String(body.query || '').trim();
+  if (!query) return sendJson(res, 400, { error: '请输入要检索的自然语言问题或关键词' }), true;
+  const payload = await runSemanticSearch({
+    db,
+    dataDir,
+    query,
+    scope: body.scope,
+    topK: body.topK,
+    withAiAnswer: Boolean(body.withAiAnswer),
+  });
+  return sendJson(res, 200, payload), true;
 }

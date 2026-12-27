@@ -21,6 +21,8 @@ jobs:
         run: npm run lint
       - name: Typecheck core modules (checkJs)
         run: npm run typecheck
+      - name: Run unit & migration tests (node:test)
+        run: npm run test:unit
       - name: Run API regression tests
         run: npm test
       - name: Build production frontend

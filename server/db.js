@@ -524,6 +524,20 @@ export function initDatabase() {
       expires_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS rag_embeddings (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      chunk_key TEXT UNIQUE NOT NULL,
+      source_type TEXT NOT NULL,
+      source_id INTEGER NOT NULL,
+      content_hash TEXT NOT NULL,
+      model TEXT NOT NULL DEFAULT '',
+      dims INTEGER NOT NULL DEFAULT 0,
+      vector_json TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_rag_embeddings_source ON rag_embeddings(source_type, source_id);
+
     CREATE INDEX IF NOT EXISTS idx_literature_status ON literature_items(status);
     CREATE INDEX IF NOT EXISTS idx_smart_mistakes_review ON smart_mistakes(mastered, next_review_date);
     CREATE INDEX IF NOT EXISTS idx_trash_items_type ON trash_items(item_type, deleted_at);

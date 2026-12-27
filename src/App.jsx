@@ -1284,6 +1284,7 @@ export default function App() {
         onChat={api.chatAi}
         onBreakdown={api.breakdownTasks}
         onImportTasks={handleImportAiTasks}
+        onDataChanged={() => refreshAll()}
       />
 
       <SettingsModal

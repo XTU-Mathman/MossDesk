@@ -335,7 +335,116 @@ try {
     assert.equal(rootRes.headers.get('x-frame-options'), 'SAMEORIGIN');
   }
 
-  console.log('[PASS] MossDesk Regression Test Suite: All 12 suites passed!');
+  // 13. Hybrid Vector RAG (#6.1), Streaming SSE (#6.3), Agent Tools (#6.4) & LAN Mobile PWA (#7.3)
+  const embMod = await import('../server/ai/embeddings.js');
+  const simSame = embMod.cosineSimilarity([1, 0, 1], [1, 0, 1]);
+  const simOrtho = embMod.cosineSimilarity([1, 0], [0, 1]);
+  assert.ok(Math.abs(simSame - 1) < 1e-6, 'Identical vectors cosine similarity must be 1');
+  assert.ok(Math.abs(simOrtho) < 1e-6, 'Orthogonal vectors cosine similarity must be 0');
+  const fused = embMod.reciprocalRankFusion(
+    [{ key: 'a', item: 'a', score: 3 }, { key: 'b', item: 'b', score: 1 }],
+    [{ key: 'b', item: 'b', score: 0.9 }, { key: 'c', item: 'c', score: 0.7 }],
+  );
+  assert.equal(fused[0].matchSource, 'hybrid', 'Top RRF item appearing in both lists must be marked hybrid');
+
+  const ragStats = await req('/api/search/semantic/stats');
+  assert.equal(ragStats.status, 200);
+  assert.ok(typeof ragStats.json.totalChunks === 'number');
+  const ragIdx = await req('/api/search/semantic/index', { method: 'POST', body: '{}' });
+  assert.equal(ragIdx.status, 200);
+
+  // Agent tools catalog & safe executor
+  const toolsRes = await req('/api/ai/agent/tools');
+  assert.equal(toolsRes.status, 200);
+  assert.ok(toolsRes.json.tools.length >= 6);
+  const agentMod = await import('../server/ai/agent.js');
+  const createdByAgent = await agentMod.executeAgentTool(
+    'create_task',
+    { title: 'Agent 自动创建测试任务', module: 'study', priority: 'P1' },
+    { db: srv.db, dataDir: tmpDir },
+  );
+  assert.equal(createdByAgent.ok, true);
+  assert.equal(createdByAgent.mutating, true);
+  const listedByAgent = await agentMod.executeAgentTool(
+    'list_tasks',
+    { scope: 'today' },
+    { db: srv.db, dataDir: tmpDir },
+  );
+  assert.ok(listedByAgent.data.tasks.some((t) => t.title === 'Agent 自动创建测试任务'));
+  const focusByAgent = await agentMod.executeAgentTool('get_focus_stats', {}, { db: srv.db, dataDir: tmpDir });
+  assert.equal(focusByAgent.ok, true);
+  const timelineByAgent = await agentMod.executeAgentTool('get_today_timeline', {}, { db: srv.db, dataDir: tmpDir });
+  assert.equal(timelineByAgent.ok, true);
+
+  // Unified SSE streaming endpoint (offline local fallback cleanly emits sources + token + done)
+  const sseRes = await fetch(`${base}/api/ai/stream`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ mode: 'rag', query: '测试' }),
+  });
+  assert.equal(sseRes.status, 200);
+  assert.ok(String(sseRes.headers.get('content-type') || '').includes('text/event-stream'));
+  const sseText = await sseRes.text();
+  assert.ok(sseText.includes('event: sources'), 'RAG stream must emit sources event');
+  assert.ok(sseText.includes('event: done'), 'RAG stream must emit done event');
+
+  // LAN Mobile Companion PWA (#7.3): default OFF, toggle ON on ephemeral port, pair PIN, create note & task, toggle OFF
+  const lanStatus0 = await req('/api/mobile-lan/status');
+  assert.equal(lanStatus0.status, 200);
+  assert.equal(lanStatus0.json.running, false, 'LAN server must be OFF by default');
+  assert.ok(lanStatus0.json.qrSvg.includes('<svg'), 'LAN status must include inline QR SVG');
+
+  const lanOn = await req('/api/mobile-lan/toggle', { method: 'POST', body: JSON.stringify({ enabled: true, port: 43848 }) });
+  assert.equal(lanOn.status, 200);
+  assert.equal(lanOn.json.running, true);
+  const lanBase = `http://127.0.0.1:${lanOn.json.port}`;
+  const lanPage = await fetch(`${lanBase}/mobile`);
+  assert.equal(lanPage.status, 200);
+  assert.ok((await lanPage.text()).includes('MossDesk 随身端'));
+
+  // Reject unauthenticated access
+  const lanUnauth = await fetch(`${lanBase}/api/mobile/overview`);
+  assert.equal(lanUnauth.status, 401);
+
+  // Reject wrong PIN
+  const lanBadPin = await fetch(`${lanBase}/api/mobile/pair`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ pin: '000000' }),
+  });
+  if (lanOn.json.pin !== '000000') assert.equal(lanBadPin.status, 401);
+
+  // Pair with real PIN
+  const lanPair = await fetch(`${lanBase}/api/mobile/pair`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ pin: lanOn.json.pin }),
+  });
+  assert.equal(lanPair.status, 200);
+  const { token: lanToken } = await lanPair.json();
+  assert.ok(lanToken);
+
+  const lanOver = await fetch(`${lanBase}/api/mobile/overview`, { headers: { Authorization: `Bearer ${lanToken}` } });
+  assert.equal(lanOver.status, 200);
+
+  const lanNote = await fetch(`${lanBase}/api/mobile/notes`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${lanToken}` },
+    body: JSON.stringify({ title: '手机端测试闪念', content: '来自局域网 PWA 的测试内容' }),
+  });
+  assert.equal(lanNote.status, 201);
+
+  // Regenerate revokes old token
+  const lanRegen = await req('/api/mobile-lan/regenerate', { method: 'POST' });
+  assert.equal(lanRegen.status, 200);
+  const lanRevoked = await fetch(`${lanBase}/api/mobile/overview`, { headers: { Authorization: `Bearer ${lanToken}` } });
+  assert.equal(lanRevoked.status, 401, 'Regenerating PIN must revoke previous bearer tokens');
+
+  // Shut LAN listener down
+  const lanOff = await req('/api/mobile-lan/toggle', { method: 'POST', body: JSON.stringify({ enabled: false }) });
+  assert.equal(lanOff.json.running, false);
+
+  console.log('[PASS] MossDesk Regression Test Suite: All 13 suites passed!');
 } finally {
   await srv.close();
   try {

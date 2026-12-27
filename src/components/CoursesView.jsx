@@ -105,15 +105,16 @@ function extractVideoThumbnail(file) {
       video.muted = true;
       video.playsInline = true;
       let done = false;
+      let timer = null;
       const finish = (dataUrl = '') => {
         if (done) return;
         done = true;
-        clearTimeout(timer);
+        if (timer) clearTimeout(timer);
         URL.revokeObjectURL(url);
         video.removeAttribute('src');
         resolve(dataUrl);
       };
-      const timer = setTimeout(() => finish(''), 3500);
+      timer = setTimeout(() => finish(''), 3500);
       video.onloadeddata = () => {
         try {
           const target = video.duration && Number.isFinite(video.duration)

@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { setupAutoUpdater } from './updater.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -516,6 +517,7 @@ app.whenReady().then(async () => {
   const appUrl = await bootBackend();
   setupSystemTray();
   createWindow(appUrl);
+  setupAutoUpdater(() => mainWindow);
 });
 
 app.on('before-quit', () => {

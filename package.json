@@ -1,6 +1,6 @@
 {
   "name": "mossdesk",
-  "version": "1.5.2",
+  "version": "1.6.0",
   "private": true,
   "type": "module",
   "main": "electron/main.mjs",
@@ -12,6 +12,7 @@
     "start": "electron .",
     "desktop": "electron .",
     "start:server": "node server/index.js",
+    "test:unit": "node --test scripts/unit.test.mjs scripts/test-migrations.mjs",
     "test": "node scripts/test-suite.mjs",
     "test:e2e": "node scripts/e2e-suite.mjs",
     "lint": "eslint src server electron scripts vite.config.js",
@@ -25,6 +26,17 @@
       "output": "release",
       "buildResources": "build"
     },
+    "electronLanguages": [
+      "zh-CN",
+      "en-US"
+    ],
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "XTU-Mathman",
+        "repo": "MossDesk"
+      }
+    ],
     "files": [
       "dist/**/*",
       "electron/**/*",
@@ -32,7 +44,10 @@
       "public/**/*",
       "build/icon.png",
       "build/icon.ico",
-      "package.json"
+      "package.json",
+      "!**/*.map",
+      "!node_modules/{mermaid,elkjs,cytoscape,cytoscape-*,katex,pdfjs-dist,lucide-react,highlight.js,marked,react,react-dom,dompurify,@mermaid-js,d3,d3-*,lodash,lodash-es,dagre,dagre-d3-es,cose-*,chevrotain,@chevrotain,khroma,stylis,dayjs,uuid,zod,tslib,mdast-*,micromark-*,unified,remark-*,rehype-*,roughjs,web-worker,fast-xml-parser,commander,entities}/**/*",
+      "!node_modules/**/*.{d.ts,md,ts,flow,map}"
     ],
     "asarUnpack": [
       "build/icon.png",
@@ -65,6 +80,7 @@
   },
   "dependencies": {
     "dompurify": "^3.5.2",
+    "electron-updater": "^6.8.11",
     "highlight.js": "^11.12.0",
     "jszip": "^3.10.2",
     "katex": "^0.19.1",
@@ -72,6 +88,7 @@
     "marked": "^15.0.7",
     "mermaid": "^12.4.1",
     "pdfjs-dist": "^6.5.438",
+    "qrcode": "^1.5.4",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
   },

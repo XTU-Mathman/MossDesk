@@ -1,8 +1,8 @@
-# MossDesk v1.5.2 — 本地优先 · 高颜值个人 AI 学习与科研桌面工作台
+# MossDesk v1.6.0 — 本地优先 · 高颜值个人 AI 学习与科研桌面工作台
 
 > **100% 本地数据主权 · 零强制云订阅 · 自带 AI Key（BYOK）· 开箱即用的全链路个人成长操作系统**
 
-[![Version](https://img.shields.io/badge/version-v1.5.2-5e8b49?style=flat-square)](https://github.com/XTU-Mathman/MossDesk/releases/tag/v1.5.2)
+[![Version](https://img.shields.io/badge/version-v1.6.0-5e8b49?style=flat-square)](https://github.com/XTU-Mathman/MossDesk/releases/tag/v1.6.0)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](./LICENSE)
 [![Electron](https://img.shields.io/badge/Electron-45-47848F?style=flat-square&logo=electron&logoColor=white)](https://www.electronjs.org/)
 [![React](https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=black)](https://react.dev/)
@@ -60,8 +60,10 @@
 - **AI 错题本与薄弱点复盘中心**：一键同步课程错题与英语易错词，内置薄弱点权重雷达、SM-2 间隔重复与 AI 同类变式题生成（支持 LaTeX 与无 Key 本地降级）。
 - **数据健康体检 & 全局 30 天回收站**：支持 SQLite `integrity_check`、丢失文件检测、孤立记录清理、`VACUUM` 压缩，以及文件/任务/笔记/PDF 批注/文献/错题 30 天统一还原。
 - **学习成就勋章 & 月度/年度可视化长图报告**：左侧导航栏奖杯入口与 `Ctrl+K` 快捷唤起，汇聚全模块成长数据与 **16 枚分级成就勋章**，展示 24 小时黄金高效时段画像、等级 XP 与趋势柱图，支持 3 套海报主题离线生成 `1080 × 1820` 高清分享长图 PNG（一键下载/复制）。
-- **桌面级安全加固**：全面启用 Electron `contextIsolation: true` / `nodeIntegration: false` / `sandbox: true` 与最小权限 Preload 桥接；通过系统 `safeStorage`（Windows DPAPI / macOS Keychain）加密存储 `ai_api_key`，接口与备份导出全量脱敏；全站 Markdown/公式/EPUB/Mermaid 接入 `DOMPurify` 消毒并启用严格 CSP 响应头。
-- **极速按需加载与性能工程**：Mermaid / ELK / Cytoscape 图表引擎按需动态加载（零预加载），Keep-Alive LRU 上限控制（最多常驻 4 个重型板块），KaTeX 仅保留 `.woff2` 裁剪冗余字体约 `798 KB`，离屏 PDF Canvas 自动回收显存，内置 `VirtualList` 虚拟列表与 `src/components/ui/` 统一组件库；`server/index.js` 拆分为 17 个 `server/routes/*` 路由模块并抽离 `server/ai/client.js`、`readerConstants.js`、`vaultUtils.js`；CI 内置 ESLint + React Hooks、渐进式 TypeScript `checkJs`、**12 套** API/安全回归测试与 **7 项**无头 Chromium E2E（含包体积门禁与启动耗时遥测）。
+- **真混合向量 RAG 与 AI Agent 工具调用**：升级 `rag_embeddings` + Cosine + **RRF** 混合检索（兼容 OpenAI / Ollama `/v1/embeddings`，无 Key 自动降级 BM25）；新增统一 SSE 流式输出层（`POST /api/ai/stream`，支持秒中断）；AI 助理内置 7 大工作台真实工具（检索知识库、查任务/课表/专注/错题、创建任务与 `.md` 笔记），实时展示执行状态卡片。
+- **局域网手机端随身 PWA**：设置中一键开启（默认关闭），扫码配对（6 位一次性配对码 + 防爆破限流 + Bearer Token），手机浏览器可「添加到主屏幕」随时查看课表/专注、勾选与新增今日待办、速记闪念直写桌面知识库。
+- **桌面级安全加固**：全面启用 Electron `contextIsolation: true` / `nodeIntegration: false` / `sandbox: true` 与最小权限 Preload 桥接；通过系统 `safeStorage`（Windows DPAPI / macOS Keychain）加密存储 `ai_api_key`、`ai_embedding_api_key` 与 `lan_token`，接口与备份导出全量脱敏；全站 Markdown/公式/EPUB/Mermaid 接入 `DOMPurify` 消毒并启用严格 CSP 响应头。
+- **极速按需加载、瘦身与 6 层质量门禁**：Mermaid / ELK / Cytoscape 按需动态加载，Keep-Alive LRU 上限 4，KaTeX 仅保留 `.woff2` 裁剪 ~798 KB，离屏 PDF Canvas 显存清零；`electronLanguages` 与 `app.asar` 精准瘦身（`app.asar` `337.80 → 79.71 MB`、`Setup.exe` 减小约 `51.6 MB`）；`server/index.js` 拆分为 **24** 个 `server/routes/*` 路由模块（`3,219 → 558 行`）；内置 ESLint、`checkJs`、`node --test` 单测与旧库迁移测试（5/5）、**13 套** API/安全回归测试及 **10 项**无头 Chromium 写盘 E2E。
 - **极速桌面体验**：`Ctrl+K` Raycast 风格快捷命令面板、Keep-Alive 0ms 秒切板块、系统托盘常驻、启动闪屏、原生系统通知、每日自动本地快照（14 份滚动保留）与全局防白屏 ErrorBoundary。
 
 ---
@@ -70,8 +72,8 @@
 
 ### 方式一：直接下载 Windows 正式版安装包（推荐）
 前往 [GitHub Releases](https://github.com/XTU-Mathman/MossDesk/releases/latest) 下载：
-- `MossDesk Setup 1.5.2.exe`（标准安装程序，自动创建桌面快捷方式）
-- `MossDesk 1.5.2.exe`（免安装绿色便携版，双击即用）
+- `MossDesk Setup 1.6.0.exe`（标准安装程序，自动创建桌面快捷方式，内置 `electron-updater` 自动更新检查）
+- `MossDesk 1.6.0.exe`（免安装绿色便携版，双击即用）
 
 ### 方式二：源码运行 / 自行打包（开发者）
 环境要求：**Node.js >= 24**（内置 `node:sqlite`，零 C++ 原生编译依赖）
@@ -85,9 +87,10 @@ npm install
 npm run build
 npm run desktop
 
-# 运行静态检查、类型检查、12 套 API/安全回归测试与无头 E2E 测试
+# 运行静态检查、类型检查、单元测试与旧库迁移测试、13 套 API/安全回归测试与 10 项无头 E2E 测试
 npm run lint
 npm run typecheck
+npm run test:unit
 npm test
 npm run test:e2e
 

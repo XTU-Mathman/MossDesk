@@ -32,6 +32,19 @@ export default function GlobalTagsModal({
   const [selectedTag, setSelectedTag] = useState('');
   const [detail, setDetail] = useState(null);
 
+  const loadTagDetail = async (tag) => {
+    if (!tag) return;
+    setDetailLoading(true);
+    try {
+      const res = await api.getGlobalTagItems(tag);
+      setDetail(res);
+    } catch {
+      setDetail(null);
+    } finally {
+      setDetailLoading(false);
+    }
+  };
+
   const loadTags = async () => {
     setLoading(true);
     try {
@@ -51,19 +64,6 @@ export default function GlobalTagsModal({
       setTags([]);
     } finally {
       setLoading(false);
-    }
-  };
-
-  const loadTagDetail = async (tag) => {
-    if (!tag) return;
-    setDetailLoading(true);
-    try {
-      const res = await api.getGlobalTagItems(tag);
-      setDetail(res);
-    } catch {
-      setDetail(null);
-    } finally {
-      setDetailLoading(false);
     }
   };
 

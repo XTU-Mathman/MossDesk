@@ -13,7 +13,7 @@ export async function handleSettingsBackupRoutes({ req, res, pathname, method, d
   if (method === 'PATCH' && pathname === '/api/settings') {
     const body = await readJsonBody(req);
     const allowed = [
-      'theme', 'quote', 'ai_base_url', 'ai_api_key', 'ai_model', 'backup_dir',
+      'theme', 'quote', 'ai_base_url', 'ai_api_key', 'ai_model', 'ai_embedding_base_url', 'ai_embedding_model', 'backup_dir',
       'book_categories', 'course_categories', 'file_groups_json',
       'english_target_exam', 'english_target_score', 'english_exam_date', 'english_daily_goal',
       'deadlines_json', 'custom_modules_json',

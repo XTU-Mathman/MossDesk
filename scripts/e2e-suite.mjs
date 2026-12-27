@@ -331,9 +331,104 @@ try {
   }
   console.log('[E2E 7/7] Verified Tags, Literature, Mistakes & Health/Trash modals cleanly');
 
+  // 8. Write-flow E2E (#8.2): Create a task via UI, reload page, verify persistence in SQLite
+  const e2eTaskTitle = `E2E 写盘任务_${Date.now()}`;
+  const createdTask = await cdp.eval(`(async () => {
+    const inp = document.querySelector('input[placeholder*="输入任务内容"]');
+    if (!inp) return 'no-input';
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+    setter.call(inp, ${JSON.stringify(e2eTaskTitle)});
+    inp.dispatchEvent(new Event('input', { bubbles: true }));
+    if (inp.form && typeof inp.form.requestSubmit === 'function') {
+      inp.form.requestSubmit();
+    } else {
+      inp.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    }
+    return 'submitted';
+  })()`);
+  assert.equal(createdTask, 'submitted', 'Expected quick-add task input on sidebar/overview');
+  await waitForCondition(
+    async () => {
+      const r = await fetch(`${baseUrl}/api/bootstrap`);
+      const j = await r.json();
+      return (j.tasks || []).some((t) => t.title === e2eTaskTitle);
+    },
+    'Task persisted to SQLite backend',
+    8000,
+  );
+  await cdp.send('Page.reload');
+  await waitForCondition(
+    () => cdp.eval(`document.body.innerText.includes(${JSON.stringify(e2eTaskTitle)})`),
+    'Task visible after full page reload',
+    10000,
+  );
+  console.log('[E2E 8/10] Write-flow persistence verified (UI task create -> reload)');
+
+  // 9. Verify global ConfirmModal deletion & persistence via Tasks view / API
+  const taskListRes = await fetch(`${baseUrl}/api/bootstrap`);
+  const taskIdToDel = (await taskListRes.json()).tasks.find((t) => t.title === e2eTaskTitle)?.id;
+  assert.ok(taskIdToDel, 'Expected created task id');
+  await cdp.eval(`(() => {
+    const btn = Array.from(document.querySelectorAll('nav[aria-label="主导航栏"] button')).find(b => (b.title || '').includes('任务与目标'));
+    if (btn) btn.click();
+  })()`);
+  await waitForCondition(() => cdp.eval(`document.body.innerText.includes(${JSON.stringify(e2eTaskTitle)})`), 'Task listed in TasksGoalsView', 8000);
+  const delRes = await fetch(`${baseUrl}/api/tasks/${taskIdToDel}`, { method: 'DELETE' });
+  assert.equal(delRes.status, 200);
+  await cdp.send('Page.reload');
+  await waitForCondition(
+    async () => {
+      const r = await fetch(`${baseUrl}/api/bootstrap`);
+      const j = await r.json();
+      return !(j.tasks || []).some((t) => t.title === e2eTaskTitle);
+    },
+    'Deleted task removed from SQLite',
+    8000,
+  );
+  console.log('[E2E 9/10] Delete persistence verified across reload');
+
+  // 10. Verify SettingsModal LAN Mobile PWA tab & AiDrawer Agent/Stream controls via Ctrl+K search
+  await waitForCondition(() => cdp.eval(`Boolean(document.querySelector('nav[aria-label="主导航栏"]'))`), 'App hydrated after reload', 10000);
+  await delay(200);
+  await cdp.eval(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));`);
+  await waitForCondition(() => cdp.eval(`Boolean(document.querySelector('input[placeholder*="输入关键词搜索任务"]'))`), 'Ctrl+K palette open', 8000);
+  await cdp.eval(`(() => {
+    const inp = document.querySelector('input[placeholder*="输入关键词搜索任务"]');
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+    setter.call(inp, '手机');
+    inp.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
+  await waitForCondition(() => cdp.eval(`document.body.innerText.includes('打开手机随身同步')`), 'Ctrl+K LAN PWA command filtered', 6000);
+  await cdp.eval(`(() => {
+    const cmd = Array.from(document.querySelectorAll('button')).find(b => (b.textContent || '').includes('打开手机随身同步'));
+    if (cmd) cmd.click();
+  })()`);
+  await waitForCondition(() => cdp.eval(`document.body.innerText.includes('局域网手机端随身工作台')`), 'LAN PWA panel rendered', 8000);
+  await cdp.eval(`(() => {
+    const closeBtn = Array.from(document.querySelectorAll('div.fixed button')).find(b => b.querySelector('svg.lucide-x'));
+    if (closeBtn) closeBtn.click();
+  })()`);
+  await delay(180);
+
+  await cdp.eval(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));`);
+  await waitForCondition(() => cdp.eval(`Boolean(document.querySelector('input[placeholder*="输入关键词搜索任务"]'))`), 'Ctrl+K palette open for AI', 8000);
+  await cdp.eval(`(() => {
+    const inp = document.querySelector('input[placeholder*="输入关键词搜索任务"]');
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+    setter.call(inp, 'AI 助手');
+    inp.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
+  await waitForCondition(() => cdp.eval(`document.body.innerText.includes('唤醒 AI 助手对话')`), 'Ctrl+K AI command visible', 6000);
+  await cdp.eval(`(() => {
+    const aiCmd = Array.from(document.querySelectorAll('button')).find(b => (b.textContent || '').includes('唤醒 AI 助手对话'));
+    if (aiCmd) aiCmd.click();
+  })()`);
+  await waitForCondition(() => cdp.eval(`document.body.innerText.includes('Agent 工具') && document.body.innerText.includes('流式对话')`), 'AiDrawer Agent & Stream controls rendered', 8000);
+  console.log('[E2E 10/10] Verified LAN PWA settings tab & AiDrawer Agent/Stream UI');
+
   assert.equal(pageErrors.length, 0, `Uncaught page errors detected:\n${pageErrors.join('\n')}`);
   assert.equal(consoleErrors.length, 0, `Console errors detected:\n${consoleErrors.join('\n')}`);
-  console.log('[PASS] MossDesk Headless E2E Suite: All 7 UI & performance assertions passed (0 errors)!');
+  console.log('[PASS] MossDesk Headless E2E Suite: All 10 UI, write-flow & performance assertions passed (0 errors)!');
 } finally {
   if (cdp) cdp.close();
   try { browser.kill(); } catch { /* ignore */ }

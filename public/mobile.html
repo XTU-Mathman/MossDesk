@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#5e8b49" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/icon.png" />
+    <title>MossDesk 随身工作台</title>
+    <style>
+      :root {
+        --bg: #f5f7f1;
+        --card: #ffffff;
+        --border: #dfe7d7;
+        --text: #1f2a1d;
+        --muted: #657362;
+        --accent: #5e8b49;
+        --accent-soft: #e6f0de;
+        --danger: #c44536;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #111914;
+          --card: #18231c;
+          --border: #2a3b30;
+          --text: #e9f2e8;
+          --muted: #92a796;
+          --accent: #7cb364;
+          --accent-soft: #223428;
+          --danger: #e57a6c;
+        }
+      }
+      * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+      body {
+        margin: 0;
+        font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", "Microsoft YaHei", sans-serif;
+        background: var(--bg);
+        color: var(--text);
+        min-height: 100dvh;
+        padding-bottom: calc(68px + env(safe-area-inset-bottom));
+      }
+      header {
+        position: sticky; top: 0; z-index: 10;
+        background: color-mix(in srgb, var(--card) 92%, transparent);
+        backdrop-filter: blur(10px);
+        border-bottom: 1px solid var(--border);
+        padding: 12px 16px;
+        display: flex; align-items: center; justify-content: space-between;
+      }
+      .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 16px; }
+      .logo {
+        width: 30px; height: 30px; border-radius: 9px; background: var(--accent); color: #fff;
+        display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 15px;
+      }
+      main { padding: 14px 16px; max-width: 640px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
+      .card {
+        background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 14px;
+      }
+      .row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+      .btn {
+        border: none; border-radius: 12px; padding: 10px 14px; font-weight: 600; font-size: 14px;
+        cursor: pointer; background: var(--accent); color: #fff;
+      }
+      .btn-ghost {
+        background: var(--accent-soft); color: var(--accent); border: 1px solid var(--border);
+      }
+      .btn-sm { padding: 6px 10px; font-size: 12px; border-radius: 9px; }
+      input, textarea, select {
+        width: 100%; border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px;
+        background: var(--bg); color: var(--text); font-size: 15px; outline: none; font-family: inherit;
+      }
+      textarea { min-height: 110px; resize: vertical; }
+      .task-item {
+        display: flex; align-items: center; gap: 10px; padding: 10px 0;
+        border-bottom: 1px solid var(--border);
+      }
+      .task-item:last-child { border-bottom: none; padding-bottom: 0; }
+      .check {
+        width: 22px; height: 22px; border-radius: 7px; border: 2px solid var(--accent);
+        display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+        font-size: 13px; color: #fff; background: transparent; cursor: pointer;
+      }
+      .check.done { background: var(--accent); }
+      .title-done { text-decoration: line-through; opacity: 0.55; }
+      .pill {
+        font-size: 11px; padding: 2px 8px; border-radius: 999px;
+        background: var(--accent-soft); color: var(--accent); font-weight: 600;
+      }
+      .muted { color: var(--muted); font-size: 12px; }
+      .kpi-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+      .kpi { text-align: center; background: var(--bg); border: 1px solid var(--border); border-radius: 12px; padding: 10px 6px; }
+      .kpi strong { display: block; font-size: 20px; color: var(--accent); font-variant-numeric: tabular-nums; }
+      nav.tabs {
+        position: fixed; bottom: 0; left: 0; right: 0; z-index: 20;
+        background: color-mix(in srgb, var(--card) 94%, transparent);
+        backdrop-filter: blur(12px);
+        border-top: 1px solid var(--border);
+        display: grid; grid-template-columns: repeat(3, 1fr);
+        padding: 6px 10px calc(6px + env(safe-area-inset-bottom));
+      }
+      nav.tabs button {
+        border: none; background: transparent; color: var(--muted); padding: 8px 4px;
+        border-radius: 12px; font-size: 12px; font-weight: 600; cursor: pointer;
+      }
+      nav.tabs button.active { color: var(--accent); background: var(--accent-soft); }
+      .hidden { display: none !important; }
+      .toast {
+        position: fixed; top: 68px; left: 50%; transform: translateX(-50%);
+        background: var(--text); color: var(--card); padding: 8px 16px; border-radius: 999px;
+        font-size: 13px; font-weight: 600; z-index: 50; box-shadow: 0 8px 24px rgba(0,0,0,.2);
+      }
+      .pin-input {
+        text-align: center; font-size: 28px; letter-spacing: 8px; font-family: ui-monospace, monospace;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="brand"><div class="logo">M</div><span>MossDesk 随身端</span></div>
+      <div style="display:flex;gap:6px;align-items:center;">
+        <button id="refreshBtn" class="btn btn-ghost btn-sm hidden">刷新</button>
+        <button id="logoutBtn" class="btn btn-ghost btn-sm hidden">断开</button>
+      </div>
+    </header>
+
+    <div id="toast" class="toast hidden"></div>
+
+    <main id="pairView">
+      <div class="card" style="margin-top:24px;text-align:center;">
+        <div style="font-size:40px;margin-bottom:8px;">📱</div>
+        <h2 style="margin:0 0 6px;font-size:19px;">配对桌面 MossDesk</h2>
+        <p class="muted" style="margin:0 0 18px;line-height:1.5;">
+          请在电脑端「设置 → 手机随身同步 (LAN PWA)」查看 6 位配对码并输入。
+        </p>
+        <form id="pairForm" style="display:flex;flex-direction:column;gap:12px;">
+          <input id="pinInput" class="pin-input" type="tel" inputmode="numeric" maxlength="6" placeholder="000000" required />
+          <button type="submit" class="btn">立即配对连接</button>
+          <div id="pairError" class="muted" style="color:var(--danger);"></div>
+        </form>
+      </div>
+    </main>
+
+    <main id="appView" class="hidden">
+      <section class="kpi-grid">
+        <div class="kpi"><strong id="kpiTasks">0/0</strong><span class="muted">今日待办</span></div>
+        <div class="kpi"><strong id="kpiFocus">0m</strong><span class="muted">今日专注</span></div>
+        <div class="kpi"><strong id="kpiClasses">0</strong><span class="muted">今日课程</span></div>
+      </section>
+
+      <section id="tabTasks" style="display:flex;flex-direction:column;gap:12px;">
+        <form id="addTaskForm" class="card" style="display:flex;flex-direction:column;gap:8px;">
+          <div class="row">
+            <input id="taskTitle" type="text" placeholder="快速添加今日待办..." required />
+            <button type="submit" class="btn" style="flex-shrink:0;">添加</button>
+          </div>
+          <div class="row">
+            <select id="taskModule">
+              <option value="study">学习</option>
+              <option value="lang">语言</option>
+              <option value="work">工作</option>
+              <option value="other">其他事项</option>
+            </select>
+            <select id="taskPriority" style="max-width:110px;">
+              <option value="P0">P0 紧急</option>
+              <option value="P1" selected>P1 重要</option>
+              <option value="P2">P2 日常</option>
+            </select>
+          </div>
+        </form>
+        <div class="card">
+          <div class="row" style="margin-bottom:6px;">
+            <strong style="font-size:14px;">今日任务清单</strong>
+            <span id="dateLabel" class="muted"></span>
+          </div>
+          <div id="tasksList"></div>
+        </div>
+      </section>
+
+      <section id="tabSchedule" class="hidden" style="display:flex;flex-direction:column;gap:12px;">
+        <div class="card">
+          <strong style="font-size:14px;display:block;margin-bottom:8px;">今日课程安排</strong>
+          <div id="classesList"></div>
+        </div>
+      </section>
+
+      <section id="tabMemo" class="hidden" style="display:flex;flex-direction:column;gap:12px;">
+        <form id="memoForm" class="card" style="display:flex;flex-direction:column;gap:10px;">
+          <strong style="font-size:14px;">⚡ 闪念速记（同步至桌面知识库「手机闪念」）</strong>
+          <input id="memoTitle" type="text" placeholder="标题（可留空，自动按时间生成）" />
+          <textarea id="memoContent" placeholder="随时记录灵感、摘录、待整理问题，支持 Markdown / LaTeX..." required></textarea>
+          <button type="submit" class="btn">保存到桌面知识库</button>
+        </form>
+        <div class="card">
+          <strong style="font-size:14px;display:block;margin-bottom:8px;">最近知识库笔记</strong>
+          <div id="notesList"></div>
+        </div>
+      </section>
+    </main>
+
+    <nav id="bottomNav" class="tabs hidden">
+      <button type="button" data-tab="tasks" class="active">✓ 今日待办</button>
+      <button type="button" data-tab="schedule">📅 今日课表</button>
+      <button type="button" data-tab="memo">📝 闪念速记</button>
+    </nav>
+
+    <script>
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.register('/sw.js').catch(() => {});
+      }
+      const TOKEN_KEY = 'mossdesk_lan_token';
+      const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+      const $ = (id) => document.getElementById(id);
+
+      let token = localStorage.getItem(TOKEN_KEY) || '';
+      const toast = (msg) => {
+        const el = $('toast');
+        el.textContent = msg;
+        el.classList.remove('hidden');
+        clearTimeout(toast._t);
+        toast._t = setTimeout(() => el.classList.add('hidden'), 2000);
+      };
+
+      async function api(path, opts = {}) {
+        const headers = { 'Content-Type': 'application/json', ...(opts.headers || {}) };
+        if (token) headers.Authorization = 'Bearer ' + token;
+        const r = await fetch(path, { ...opts, headers });
+        const data = await r.json().catch(() => ({}));
+        if (r.status === 401 && token) {
+          token = '';
+          localStorage.removeItem(TOKEN_KEY);
+          showPair();
+        }
+        if (!r.ok) throw new Error(data.error || ('HTTP ' + r.status));
+        return data;
+      }
+
+      function showPair() {
+        $('pairView').classList.remove('hidden');
+        $('appView').classList.add('hidden');
+        $('bottomNav').classList.add('hidden');
+        $('refreshBtn').classList.add('hidden');
+        $('logoutBtn').classList.add('hidden');
+      }
+
+      function showApp() {
+        $('pairView').classList.add('hidden');
+        $('appView').classList.remove('hidden');
+        $('bottomNav').classList.remove('hidden');
+        $('refreshBtn').classList.remove('hidden');
+        $('logoutBtn').classList.remove('hidden');
+      }
+
+      async function loadOverview() {
+        const data = await api('/api/mobile/overview');
+        const tasks = data.tasks || [];
+        const doneCount = tasks.filter((t) => t.done).length;
+        $('kpiTasks').textContent = doneCount + '/' + tasks.length;
+        $('kpiFocus').textContent = (data.focusMinutesToday || 0) + 'm';
+        $('kpiClasses').textContent = String((data.classes || []).length);
+        $('dateLabel').textContent = data.today || '';
+
+        $('tasksList').innerHTML = tasks.length
+          ? tasks.map((t) => (
+            '<div class="task-item">'
+            + '<button type="button" class="check ' + (t.done ? 'done' : '') + '" data-toggle="' + t.id + '">' + (t.done ? '✓' : '') + '</button>'
+            + '<div style="flex:1;min-width:0;">'
+            + '<div class="' + (t.done ? 'title-done' : '') + '" style="font-size:14px;font-weight:500;">' + esc(t.title) + '</div>'
+            + '<div class="muted">' + esc(t.priority) + ' · ' + esc(t.module) + '</div>'
+            + '</div></div>'
+          )).join('')
+          : '<div class="muted" style="padding:12px 0;text-align:center;">今日暂无待办，轻松一下或新增一条 🎉</div>';
+
+        const classes = data.classes || [];
+        $('classesList').innerHTML = classes.length
+          ? classes.map((c) => (
+            '<div class="task-item">'
+            + '<span class="pill">第' + esc(c.start_period) + '-' + esc(c.end_period || c.start_period) + '节</span>'
+            + '<div style="flex:1;min-width:0;">'
+            + '<div style="font-size:14px;font-weight:600;">' + esc(c.title || c.course_name) + '</div>'
+            + '<div class="muted">' + esc(c.location || '未填教室') + (c.teacher ? ' · ' + esc(c.teacher) : '') + '</div>'
+            + '</div></div>'
+          )).join('')
+          : '<div class="muted" style="padding:12px 0;text-align:center;">今天没有排课 📅</div>';
+
+        const notes = data.recentNotes || [];
+        $('notesList').innerHTML = notes.length
+          ? notes.map((n) => (
+            '<div class="task-item">'
+            + '<div style="flex:1;min-width:0;">'
+            + '<div style="font-size:14px;font-weight:600;">' + esc(n.title) + '</div>'
+            + '<div class="muted">' + esc(n.folder) + ' · ' + esc((n.updated_at || '').slice(0, 16).replace('T', ' ')) + '</div>'
+            + '</div></div>'
+          )).join('')
+          : '<div class="muted" style="padding:12px 0;text-align:center;">暂无笔记</div>';
+      }
+
+      $('pairForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        $('pairError').textContent = '';
+        try {
+          const pin = $('pinInput').value.trim();
+          const res = await api('/api/mobile/pair', { method: 'POST', body: JSON.stringify({ pin }) });
+          token = res.token;
+          localStorage.setItem(TOKEN_KEY, token);
+          showApp();
+          await loadOverview();
+          toast('已连接桌面 MossDesk');
+        } catch (err) {
+          $('pairError').textContent = err.message;
+        }
+      });
+
+      $('addTaskForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const title = $('taskTitle').value.trim();
+        if (!title) return;
+        await api('/api/mobile/tasks', {
+          method: 'POST',
+          body: JSON.stringify({
+            title,
+            module: $('taskModule').value,
+            priority: $('taskPriority').value,
+          }),
+        });
+        $('taskTitle').value = '';
+        await loadOverview();
+        toast('已同步至桌面待办');
+      });
+
+      $('tasksList').addEventListener('click', async (e) => {
+        const btn = e.target.closest('[data-toggle]');
+        if (!btn) return;
+        await api('/api/mobile/tasks/' + btn.dataset.toggle + '/toggle', { method: 'PATCH' });
+        await loadOverview();
+      });
+
+      $('memoForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const content = $('memoContent').value.trim();
+        if (!content) return;
+        await api('/api/mobile/notes', {
+          method: 'POST',
+          body: JSON.stringify({
+            title: $('memoTitle').value.trim(),
+            content,
+          }),
+        });
+        $('memoTitle').value = '';
+        $('memoContent').value = '';
+        await loadOverview();
+        toast('已存入桌面知识库');
+      });
+
+      $('bottomNav').addEventListener('click', (e) => {
+        const btn = e.target.closest('button[data-tab]');
+        if (!btn) return;
+        document.querySelectorAll('#bottomNav button').forEach((b) => b.classList.toggle('active', b === btn));
+        const t = btn.dataset.tab;
+        $('tabTasks').classList.toggle('hidden', t !== 'tasks');
+        $('tabSchedule').classList.toggle('hidden', t !== 'schedule');
+        $('tabMemo').classList.toggle('hidden', t !== 'memo');
+      });
+
+      $('refreshBtn').addEventListener('click', () => loadOverview().then(() => toast('已刷新')));
+      $('logoutBtn').addEventListener('click', () => {
+        token = '';
+        localStorage.removeItem(TOKEN_KEY);
+        showPair();
+      });
+
+      if (token) {
+        showApp();
+        loadOverview().catch(() => showPair());
+      } else {
+        showPair();
+      }
+    </script>
+  </body>
+</html>

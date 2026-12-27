@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { X, Sparkles, ShieldCheck, Download, CheckCircle2, AlertCircle, Eye, EyeOff, Palette, Upload, Trash2, Sun, Moon, Type } from 'lucide-react';
+import { X, Sparkles, ShieldCheck, Download, CheckCircle2, AlertCircle, Eye, EyeOff, Palette, Upload, Trash2, Sun, Moon, Type, Smartphone, RefreshCw, Copy } from 'lucide-react';
 import { AI_PRESETS, THEMES, WALLPAPER_PRESETS, formatBytes } from '../constants.js';
+import { sanitizeSvg } from '../utils/sanitizeHtml.js';
 
 export { WALLPAPER_PRESETS };
 
@@ -29,9 +30,21 @@ export default function SettingsModal({
   const [tab, setTab] = useState(initialTab || 'ai');
   const [updateInfo, setUpdateInfo] = useState(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updaterState, setUpdaterState] = useState(null);
+
+  useEffect(() => {
+    const off = window.mossDesktop?.onUpdaterEvent?.((ev) => {
+      setUpdaterState(ev);
+    });
+    return () => { if (typeof off === 'function') off(); };
+  }, []);
   const [baseUrl, setBaseUrl] = useState('');
   const [apiKey, setApiKey] = useState('');
   const [model, setModel] = useState('');
+  const [embModel, setEmbModel] = useState('');
+  const [embBaseUrl, setEmbBaseUrl] = useState('');
+  const [lanStatus, setLanStatus] = useState(null);
+  const [lanBusy, setLanBusy] = useState(false);
   const [backupDir, setBackupDir] = useState('');
   const [showKey, setShowKey] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -46,10 +59,40 @@ export default function SettingsModal({
       setBaseUrl(settings.ai_base_url || 'https://api.deepseek.com/v1');
       setApiKey('');
       setModel(settings.ai_model || 'deepseek-chat');
+      setEmbModel(settings.ai_embedding_model || '');
+      setEmbBaseUrl(settings.ai_embedding_base_url || '');
       setBackupDir(settings.backup_dir || '');
       setTestResult(null);
+      fetch('/api/mobile-lan/status')
+        .then((r) => r.json())
+        .then((d) => setLanStatus(d))
+        .catch(() => {});
     }
   }, [open, initialTab, settings]);
+
+  const handleToggleLan = async (enabled) => {
+    setLanBusy(true);
+    try {
+      const r = await fetch('/api/mobile-lan/toggle', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled }),
+      });
+      setLanStatus(await r.json());
+    } finally {
+      setLanBusy(false);
+    }
+  };
+
+  const handleRegenLanPin = async () => {
+    setLanBusy(true);
+    try {
+      const r = await fetch('/api/mobile-lan/regenerate', { method: 'POST' });
+      setLanStatus(await r.json());
+    } finally {
+      setLanBusy(false);
+    }
+  };
 
   if (!open) return null;
 
@@ -72,6 +115,8 @@ export default function SettingsModal({
       const payload = {
         ai_base_url: baseUrl.trim(),
         ai_model: model.trim(),
+        ai_embedding_model: embModel.trim(),
+        ai_embedding_base_url: embBaseUrl.trim(),
         backup_dir: backupDir.trim(),
       };
       if (apiKey.trim()) payload.ai_api_key = apiKey.trim();
@@ -127,6 +172,18 @@ export default function SettingsModal({
             </button>
             <button
               type="button"
+              onClick={() => setTab('mobile')}
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-medium cursor-pointer"
+              style={
+                tab === 'mobile'
+                  ? { backgroundColor: 'var(--desk-accent-soft)', color: 'var(--desk-accent-strong)', fontWeight: 600 }
+                  : { color: 'var(--desk-muted)' }
+              }
+            >
+              <Smartphone className="w-3.5 h-3.5" /> 手机随身同步
+            </button>
+            <button
+              type="button"
               onClick={() => setTab('backup')}
               className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-medium cursor-pointer"
               style={
@@ -149,7 +206,90 @@ export default function SettingsModal({
         </div>
 
         <div className="p-5 space-y-4 max-h-[75vh] overflow-y-auto desk-scrollbar text-xs">
-          {tab === 'appearance' ? (
+          {tab === 'mobile' ? (
+            <div className="space-y-4">
+              <div className="p-4 rounded-2xl border space-y-3" style={{ backgroundColor: 'var(--desk-card-soft)', borderColor: 'var(--desk-border)' }}>
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <div className="font-semibold text-sm flex items-center gap-2">
+                      <Smartphone className="w-4 h-4" style={{ color: 'var(--desk-accent-strong)' }} />
+                      局域网手机端随身工作台（LAN PWA）
+                    </div>
+                    <div className="text-[11px] mt-0.5" style={{ color: 'var(--desk-muted)' }}>
+                      默认关闭以保证桌面端仅监听 127.0.0.1；开启后同一 Wi-Fi 下的手机扫码即可同步今日待办、课表与闪念速记。
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={lanBusy}
+                    onClick={() => handleToggleLan(!lanStatus?.running)}
+                    className="px-3.5 py-2 rounded-xl font-semibold cursor-pointer shrink-0 disabled:opacity-50"
+                    style={
+                      lanStatus?.running
+                        ? { backgroundColor: 'var(--desk-danger-bg)', color: 'var(--desk-danger-text)' }
+                        : { backgroundColor: 'var(--desk-accent)', color: 'var(--desk-accent-fg)' }
+                    }
+                  >
+                    {lanBusy ? '切换中...' : lanStatus?.running ? '停止局域网服务' : '开启局域网服务'}
+                  </button>
+                </div>
+
+                {lanStatus && (
+                  <div className="pt-3 border-t grid grid-cols-1 sm:grid-cols-[180px_1fr] gap-4 items-center" style={{ borderColor: 'var(--desk-border)' }}>
+                    <div className="flex flex-col items-center gap-1.5">
+                      <div
+                        className="p-2 rounded-xl bg-white border"
+                        style={{ borderColor: 'var(--desk-border)', opacity: lanStatus.running ? 1 : 0.45 }}
+                        dangerouslySetInnerHTML={{ __html: sanitizeSvg(lanStatus.qrSvg || '') }}
+                      />
+                      <span className="text-[10px]" style={{ color: 'var(--desk-muted)' }}>
+                        {lanStatus.running ? '🟢 服务运行中 · 手机扫码打开' : '⚪ 未开启 · 开启后可扫码'}
+                      </span>
+                    </div>
+                    <div className="space-y-2.5 text-xs">
+                      <div className="space-y-1">
+                        <div className="text-[11px]" style={{ color: 'var(--desk-muted)' }}>局域网访问地址</div>
+                        <div className="flex items-center gap-2">
+                          <code className="flex-1 px-2.5 py-1.5 rounded-lg border font-mono break-all" style={{ backgroundColor: 'var(--desk-card)', borderColor: 'var(--desk-border)' }}>
+                            {lanStatus.url}
+                          </code>
+                          <button
+                            type="button"
+                            onClick={() => navigator.clipboard?.writeText(lanStatus.url)}
+                            className="p-1.5 rounded-lg border cursor-pointer"
+                            style={{ borderColor: 'var(--desk-border)', backgroundColor: 'var(--desk-card)' }}
+                            title="复制地址"
+                          >
+                            <Copy className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                      <div className="space-y-1">
+                        <div className="text-[11px]" style={{ color: 'var(--desk-muted)' }}>6 位一次性配对码（重置后会立即断开旧手机）</div>
+                        <div className="flex items-center gap-2">
+                          <code className="px-3 py-1.5 rounded-lg border font-mono text-base font-bold tracking-[0.25em]" style={{ backgroundColor: 'var(--desk-card)', borderColor: 'var(--desk-accent)', color: 'var(--desk-accent-strong)' }}>
+                            {lanStatus.pin}
+                          </code>
+                          <button
+                            type="button"
+                            disabled={lanBusy}
+                            onClick={handleRegenLanPin}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border font-medium cursor-pointer disabled:opacity-50"
+                            style={{ borderColor: 'var(--desk-border)', backgroundColor: 'var(--desk-card)' }}
+                          >
+                            <RefreshCw className="w-3 h-3" /> 重置配对码
+                          </button>
+                        </div>
+                      </div>
+                      <div className="text-[11px] leading-relaxed" style={{ color: 'var(--desk-muted)' }}>
+                        提示：iPhone Safari / Android Chrome 打开后点击「添加到主屏幕」，即可作为独立随身 App 使用。仅开放待办/课表/闪念接口，不暴露桌面文件与 API Key。
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : tab === 'appearance' ? (
             <div className="space-y-4">
               {/* #1 Custom Wallpaper & Gaussian Blur */}
               <div className="p-3.5 rounded-2xl border space-y-3" style={{ backgroundColor: 'var(--desk-card-soft)', borderColor: 'var(--desk-border)' }}>
@@ -579,6 +719,31 @@ export default function SettingsModal({
                     style={{ backgroundColor: 'var(--desk-card-soft)', borderColor: 'var(--desk-border)', color: 'var(--desk-text)' }}
                   />
                 </label>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t" style={{ borderColor: 'var(--desk-border)' }}>
+                  <label className="block space-y-1">
+                    <span className="font-medium text-[11px]" style={{ color: 'var(--desk-muted)' }}>向量模型 Embedding（可选，留空自动推断）</span>
+                    <input
+                      type="text"
+                      value={embModel}
+                      onChange={(e) => setEmbModel(e.target.value)}
+                      placeholder="例如：text-embedding-3-small / nomic-embed-text"
+                      className="w-full px-3 py-1.5 rounded-xl border outline-none font-mono text-[11px]"
+                      style={{ backgroundColor: 'var(--desk-card-soft)', borderColor: 'var(--desk-border)', color: 'var(--desk-text)' }}
+                    />
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="font-medium text-[11px]" style={{ color: 'var(--desk-muted)' }}>Embedding 接口地址（可选，默认复用 Base URL）</span>
+                    <input
+                      type="text"
+                      value={embBaseUrl}
+                      onChange={(e) => setEmbBaseUrl(e.target.value)}
+                      placeholder="例如：http://127.0.0.1:11434/v1"
+                      className="w-full px-3 py-1.5 rounded-xl border outline-none font-mono text-[11px]"
+                      style={{ backgroundColor: 'var(--desk-card-soft)', borderColor: 'var(--desk-border)', color: 'var(--desk-text)' }}
+                    />
+                  </label>
+                </div>
               </div>
 
               {testResult && (
@@ -728,11 +893,25 @@ export default function SettingsModal({
                       type="button"
                       disabled={checkingUpdate}
                       onClick={async () => {
-                        if (!onCheckUpdate) return;
                         setCheckingUpdate(true);
                         try {
-                          const res = await onCheckUpdate();
-                          setUpdateInfo(res);
+                          if (window.mossDesktop?.checkForUpdate) {
+                            const nat = await window.mossDesktop.checkForUpdate();
+                            if (nat?.packaged && nat.ok) {
+                              setUpdateInfo({
+                                currentVersion: nat.currentVersion,
+                                latestVersion: nat.latestVersion,
+                                hasUpdate: nat.hasUpdate,
+                                releaseUrl: 'https://github.com/XTU-Mathman/MossDesk/releases/latest',
+                                native: true,
+                              });
+                              return;
+                            }
+                          }
+                          if (onCheckUpdate) {
+                            const res = await onCheckUpdate();
+                            setUpdateInfo(res);
+                          }
                         } finally {
                           setCheckingUpdate(false);
                         }
@@ -745,23 +924,46 @@ export default function SettingsModal({
                   </div>
                 </div>
                 {updateInfo && (
-                  <div className="p-2.5 rounded-xl border text-[11px] flex items-center justify-between gap-2" style={{ backgroundColor: 'var(--desk-card)', borderColor: 'var(--desk-border)' }}>
+                  <div className="p-2.5 rounded-xl border text-[11px] flex flex-wrap items-center justify-between gap-2" style={{ backgroundColor: 'var(--desk-card)', borderColor: 'var(--desk-border)' }}>
                     <span>
                       {updateInfo.offline
                         ? `当前版本 v${updateInfo.currentVersion}（暂无法连接 GitHub，请稍后重试）`
                         : updateInfo.hasUpdate
                           ? `🎉 发现新版 v${updateInfo.latestVersion}（当前 v${updateInfo.currentVersion}）`
                           : `✅ 当前已是最新版本 v${updateInfo.currentVersion}`}
+                      {updaterState?.status === 'downloading' ? ` · 正在下载 ${updaterState.percent}%` : ''}
                     </span>
-                    <a
-                      href={updateInfo.releaseUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="underline font-semibold shrink-0"
-                      style={{ color: 'var(--desk-accent-strong)' }}
-                    >
-                      前往 Releases →
-                    </a>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {updateInfo.native && updateInfo.hasUpdate && updaterState?.status !== 'downloaded' && (
+                        <button
+                          type="button"
+                          onClick={() => window.mossDesktop?.downloadUpdate?.()}
+                          className="px-2.5 py-1 rounded-lg font-semibold cursor-pointer"
+                          style={{ backgroundColor: 'var(--desk-accent)', color: 'var(--desk-accent-fg)' }}
+                        >
+                          自动下载更新
+                        </button>
+                      )}
+                      {updaterState?.status === 'downloaded' && (
+                        <button
+                          type="button"
+                          onClick={() => window.mossDesktop?.installUpdate?.()}
+                          className="px-2.5 py-1 rounded-lg font-semibold cursor-pointer"
+                          style={{ backgroundColor: 'var(--desk-green-bg)', color: 'var(--desk-green-text)' }}
+                        >
+                          立即重启安装
+                        </button>
+                      )}
+                      <a
+                        href={updateInfo.releaseUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="underline font-semibold"
+                        style={{ color: 'var(--desk-accent-strong)' }}
+                      >
+                        前往 Releases →
+                      </a>
+                    </div>
                   </div>
                 )}
               </div>

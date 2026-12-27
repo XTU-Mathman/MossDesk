@@ -1,0 +1,19 @@
+{
+  "name": "MossDesk 随身工作台",
+  "short_name": "MossDesk",
+  "description": "局域网配对的本地优先个人 AI 随身工作台：今日待办、课表专注、速记闪念。",
+  "start_url": "/mobile",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f6f7f2",
+  "theme_color": "#5e8b49",
+  "icons": [
+    {
+      "src": "/icon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -11,7 +11,7 @@
  * and exports/API responses still redact raw secret values.
  */
 
-export const SECRET_SETTING_KEYS = new Set(['ai_api_key']);
+export const SECRET_SETTING_KEYS = new Set(['ai_api_key', 'ai_embedding_api_key', 'lan_token']);
 const ENC_PREFIX = 'enc:safe:v1:';
 
 /**
@@ -128,6 +128,8 @@ export function sanitizeSettingsForClient(settings) {
   const rawKey = String(safe.ai_api_key || '').trim();
   const status = getSecretBackendStatus();
   safe.ai_api_key = '';
+  safe.ai_embedding_api_key = '';
+  safe.lan_token = '';
   safe.ai_api_key_set = Boolean(rawKey);
   safe.ai_api_key_masked = maskSecret(rawKey);
   safe.ai_api_key_encrypted = status.encrypted;

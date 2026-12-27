@@ -10,6 +10,7 @@ import {
 import { api } from '../api.js';
 import { THEMES } from '../constants.js';
 import { renderMarkdownWithLatex } from '../utils/renderMarkdown.js';
+import { streamAiSse } from '../utils/aiStream.js';
 
 export default function SearchModal({
   open,
@@ -37,7 +38,21 @@ export default function SearchModal({
   const [semLoading, setSemLoading] = useState(false);
   const [semData, setSemData] = useState(null);
   const [semError, setSemError] = useState('');
+  const [ragStats, setRagStats] = useState(null);
+  const [indexingVec, setIndexingVec] = useState(false);
+  const [indexMsg, setIndexMsg] = useState('');
   const semInputRef = useRef(null);
+  const semAbortRef = useRef(null);
+
+  useEffect(() => {
+    if (open && mode === 'semantic') {
+      fetch('/api/search/semantic/stats')
+        .then((r) => r.json())
+        .then((d) => setRagStats(d))
+        .catch(() => {});
+    }
+    if (!open) semAbortRef.current?.abort();
+  }, [open, mode]);
 
   useEffect(() => {
     if (open) {
@@ -72,6 +87,7 @@ export default function SearchModal({
       { id: 'cmd-english', group: '快捷指令', icon: '🔤', title: '打开英语学习 / 四语翻译器', hint: '板块', keywords: 'english translate 英语 翻译 雅思', run: () => onRunCommand?.('tab:english') },
       { id: 'cmd-files', group: '快捷指令', icon: '📂', title: '打开资料与知识库', hint: '板块', keywords: 'files notes vault 资料 知识库 笔记', run: () => onRunCommand?.('tab:files') },
       { id: 'cmd-appearance', group: '快捷指令', icon: '🎨', title: '打开视觉外观设置（壁纸 / 字体 / 强调色）', hint: '设置', keywords: 'theme wallpaper font color 外观 壁纸 字体 皮肤 颜色', run: () => onRunCommand?.('settings:appearance') },
+      { id: 'cmd-mobile-lan', group: '快捷指令', icon: '📱', title: '打开手机随身同步（LAN PWA 扫码配对）', hint: '同步', keywords: 'mobile lan pwa phone qr 手机 扫码 局域网 同步', run: () => onRunCommand?.('settings:mobile') },
       { id: 'cmd-ai', group: '快捷指令', icon: '✨', title: '唤醒 AI 助手对话', hint: 'AI', keywords: 'ai chat assistant 助手 对话', run: () => onRunCommand?.('ai:chat') },
       { id: 'cmd-backup', group: '快捷指令', icon: '🛡️', title: '立即创建本地安全快照', hint: '备份', keywords: 'backup snapshot 备份 快照', run: () => onRunCommand?.('backup:now') },
       ...THEMES.map((t) => ({
@@ -172,24 +188,70 @@ export default function SearchModal({
     }
   };
 
+  const handleBuildVectorIndex = async () => {
+    if (indexingVec) return;
+    setIndexingVec(true);
+    setIndexMsg('');
+    try {
+      const r = await fetch('/api/search/semantic/index', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      const data = await r.json();
+      setIndexMsg(data.message || '索引同步完成');
+      const sr = await fetch('/api/search/semantic/stats');
+      setRagStats(await sr.json());
+    } catch (err) {
+      setIndexMsg(`同步失败：${err.message}`);
+    } finally {
+      setIndexingVec(false);
+    }
+  };
+
   const runSemanticSearch = async (e) => {
     e?.preventDefault?.();
     const q = semQuery.trim();
     if (!q || semLoading) return;
+    semAbortRef.current?.abort();
+    const ac = new AbortController();
+    semAbortRef.current = ac;
     setSemLoading(true);
     setSemError('');
+    setSemData(null);
     try {
-      const res = await api.semanticSearch({
-        query: q,
-        scope: semScope,
-        topK: 12,
-        withAiAnswer: semWithAi,
-      });
-      setSemData(res);
+      if (semWithAi) {
+        await streamAiSse(
+          '/api/ai/stream',
+          { mode: 'rag', query: q, scope: semScope, topK: 12 },
+          {
+            signal: ac.signal,
+            onEvent: (event, payload) => {
+              if (event === 'sources') {
+                setSemData({ ...payload, aiAnswer: '', aiMode: 'ai' });
+              } else if (event === 'meta') {
+                setSemData((prev) => (prev ? { ...prev, aiMode: payload?.aiMode || prev.aiMode } : prev));
+              } else if (event === 'token') {
+                const delta = payload?.delta || '';
+                if (delta) {
+                  setSemData((prev) => (prev ? { ...prev, aiAnswer: (prev.aiAnswer || '') + delta } : prev));
+                }
+              } else if (event === 'error') {
+                setSemError(payload?.error || '流式问答失败');
+              }
+            },
+          },
+        );
+      } else {
+        const res = await api.semanticSearch({
+          query: q,
+          scope: semScope,
+          topK: 12,
+          withAiAnswer: false,
+        });
+        setSemData(res);
+      }
     } catch (err) {
-      setSemError(err.message || '语义检索失败');
+      if (err?.name !== 'AbortError') setSemError(err.message || '语义检索失败');
     } finally {
       setSemLoading(false);
+      semAbortRef.current = null;
     }
   };
 
@@ -403,9 +465,31 @@ export default function SearchModal({
                     onChange={(e) => setSemWithAi(e.target.checked)}
                     style={{ accentColor: 'var(--desk-accent)' }}
                   />
-                  <span>同时生成 AI 综合回答（带出处）</span>
+                  <span>同时流式生成 AI 溯源回答</span>
                 </label>
               </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] pt-1 border-t" style={{ borderColor: 'var(--desk-border)', color: 'var(--desk-muted)' }}>
+                <span>
+                  索引引擎：
+                  <strong style={{ color: 'var(--desk-accent-strong)' }}>
+                    {ragStats?.mode === 'hybrid-rrf' ? `混合向量 RRF (${ragStats.indexedVectors} 段 · ${ragStats.indexedModel || ragStats.embeddingModel})` : 'BM25 + 学术同义词（可启用向量混合）'}
+                  </strong>
+                </span>
+                <button
+                  type="button"
+                  disabled={indexingVec}
+                  onClick={handleBuildVectorIndex}
+                  className="px-2 py-0.5 rounded-lg border font-medium cursor-pointer disabled:opacity-50"
+                  style={{ borderColor: 'var(--desk-border)', backgroundColor: 'var(--desk-card)', color: 'var(--desk-text)' }}
+                >
+                  {indexingVec ? '构建向量中...' : '同步向量索引'}
+                </button>
+              </div>
+              {indexMsg && (
+                <div className="text-[10px] px-2 py-1 rounded-lg" style={{ backgroundColor: 'var(--desk-accent-soft)', color: 'var(--desk-accent-strong)' }}>
+                  {indexMsg}
+                </div>
+              )}
             </form>
 
             <div className="flex-1 min-h-0 overflow-y-auto doc-scrollbar p-3.5 space-y-3 text-xs">
@@ -433,7 +517,13 @@ export default function SearchModal({
                       style={{ backgroundColor: 'var(--desk-accent-soft)', borderColor: 'var(--desk-accent)' }}
                     >
                       <div className="flex items-center justify-between text-[11px] font-bold" style={{ color: 'var(--desk-accent-strong)' }}>
-                        <span className="inline-flex items-center gap-1"><Sparkles className="w-3.5 h-3.5" /> {semData.aiMode === 'ai' ? 'AI 综合溯源回答' : '离线智能摘要汇总'}</span>
+                        <span className="inline-flex items-center gap-1">
+                          <Sparkles className="w-3.5 h-3.5" />
+                          {semData.aiMode === 'ai' ? 'AI 流式溯源回答' : '离线智能摘要汇总'}
+                          {semData.retrievalMode === 'hybrid-rrf' && (
+                            <span className="px-1.5 py-0.2 rounded text-[9px] font-mono border" style={{ borderColor: 'var(--desk-accent)' }}>RRF</span>
+                          )}
+                        </span>
                         <span className="font-normal opacity-75 tabular-nums">已扫描 {semData.totalChunks} 段 · {semData.tookMs} ms</span>
                       </div>
                       <div
@@ -470,6 +560,12 @@ export default function SearchModal({
                             </span>
                             <div className="flex items-center gap-1.5 shrink-0 text-[10px]">
                               <span className="px-1.5 py-0.5 rounded border" style={{ borderColor: 'var(--desk-border)', color: 'var(--desk-muted)' }}>{r.location}</span>
+                              {r.matchSource === 'hybrid' && (
+                                <span className="px-1.5 py-0.5 rounded font-semibold" style={{ backgroundColor: 'var(--desk-green-bg)', color: 'var(--desk-green-text)' }}>混合</span>
+                              )}
+                              {r.matchSource === 'vector' && (
+                                <span className="px-1.5 py-0.5 rounded font-semibold" style={{ backgroundColor: 'var(--desk-accent-soft)', color: 'var(--desk-accent-strong)' }}>向量</span>
+                              )}
                               <span className="px-1.5 py-0.5 rounded font-bold tabular-nums" style={{ backgroundColor: 'var(--desk-accent-soft)', color: 'var(--desk-accent-strong)' }}>
                                 {r.relevance}%
                               </span>
