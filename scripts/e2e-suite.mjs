@@ -258,13 +258,24 @@ try {
   await delay(200);
   console.log('[E2E 4/6] SearchModal dual-mode (Quick & Semantic RAG) verified');
 
-  // 5. Open Achievements & Visual Report modal via Trophy button -> 16 badges + 1080px PNG poster
-  const trophyClicked = await cdp.eval(`(() => {
-    const btn = Array.from(document.querySelectorAll('nav[aria-label="主导航栏"] button')).find(b => (b.title || '').includes('成就勋章'));
-    if (btn) { btn.click(); return true; }
-    return false;
-  })()`);
-  assert.equal(trophyClicked, true, 'Left-rail Trophy button not found');
+  // 5. Open Achievements & Visual Report modal via Toolbox menu -> 16 badges + 1080px PNG poster
+  const openToolboxItem = async (label) => {
+    const toggled = await cdp.eval(`(() => {
+      const tb = document.querySelector('button[aria-label="工具箱"]');
+      if (tb) { tb.click(); return true; }
+      return false;
+    })()`);
+    assert.equal(toggled, true, 'Left-rail Toolbox button not found');
+    await waitForCondition(() => cdp.eval(`Boolean(document.querySelector('[role="menu"][aria-label="工具箱菜单"]'))`), 'Toolbox menu opened', 5000);
+    const clicked = await cdp.eval(`(() => {
+      const btn = Array.from(document.querySelectorAll('[role="menuitem"]')).find(b => (b.textContent || '').includes(${JSON.stringify(label)}));
+      if (btn) { btn.click(); return true; }
+      return false;
+    })()`);
+    assert.equal(clicked, true, `Toolbox menu item "${label}" not found`);
+  };
+
+  await openToolboxItem('成就勋章与报告');
   await waitForCondition(
     () => cdp.eval(`document.querySelectorAll('[data-testid="achievements-badge-grid"] [data-badge-id]').length === 16`),
     '16 achievement badges rendered',
@@ -307,20 +318,15 @@ try {
   await cdp.eval(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));`);
   console.log('[E2E 6/7] DailyTimelineModal opened cleanly');
 
-  // 7. Verify 4 new hubs (#3 Tags, #6 Literature, #7 Mistakes, #15 Health & Trash) open cleanly
+  // 7. Verify 4 new hubs (#3 Tags, #6 Literature, #7 Mistakes, #15 Health & Trash) open cleanly via Toolbox
   const hubChecks = [
-    { titleHint: '全局标签', expectText: '全局标签 & 跨模块关系面板' },
-    { titleHint: 'Mini Zotero', expectText: 'Mini Zotero · 学术文献管理' },
-    { titleHint: 'AI 错题本', expectText: 'AI 错题本与薄弱点复盘中心' },
-    { titleHint: '数据健康体检', expectText: '数据健康体检 & 全局 30 天回收站' },
+    { menuLabel: '全局标签与关系', expectText: '全局标签 & 跨模块关系面板' },
+    { menuLabel: '学术文献管理', expectText: 'Mini Zotero · 学术文献管理' },
+    { menuLabel: 'AI 错题本复盘', expectText: 'AI 错题本与薄弱点复盘中心' },
+    { menuLabel: '数据体检与回收站', expectText: '数据健康体检 & 全局 30 天回收站' },
   ];
   for (const h of hubChecks) {
-    const ok = await cdp.eval(`(() => {
-      const btn = Array.from(document.querySelectorAll('nav[aria-label="主导航栏"] button')).find(b => (b.title || '').includes(${JSON.stringify(h.titleHint)}));
-      if (btn) { btn.click(); return true; }
-      return false;
-    })()`);
-    assert.equal(ok, true, `Left-rail button for "${h.titleHint}" not found`);
+    await openToolboxItem(h.menuLabel);
     await waitForCondition(
       () => cdp.eval(`document.body.innerText.includes(${JSON.stringify(h.expectText)})`),
       `${h.expectText} rendered`,

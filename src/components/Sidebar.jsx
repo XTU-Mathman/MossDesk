@@ -30,6 +30,10 @@ import {
   ShieldCheck,
   PanelLeftClose,
   PanelLeftOpen,
+  Boxes,
+  Smartphone,
+  HardDrive,
+  X,
 } from 'lucide-react';
 import { formatBytes, getIsoWeekNumber } from '../constants.js';
 import { confirmDelete } from '../utils/confirmDialog.js';
@@ -77,7 +81,15 @@ export default function Sidebar({
   onOpenHealthTrash,
 }) {
   const [now, setNow] = useState(() => new Date());
+  const [toolboxOpen, setToolboxOpen] = useState(false);
   const [calYear, setCalYear] = useState(() => Number(today.slice(0, 4)));
+
+  useEffect(() => {
+    if (!toolboxOpen) return undefined;
+    const onKey = (e) => { if (e.key === 'Escape') setToolboxOpen(false); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [toolboxOpen]);
   const [calMonth, setCalMonth] = useState(() => Number(today.slice(5, 7)));
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
     try { return localStorage.getItem('mossdesk_sidebar_collapsed') === '1'; } catch { return false; }
@@ -347,7 +359,7 @@ export default function Sidebar({
           })}
         </div>
 
-        <div className="flex flex-col items-center gap-1 w-full px-1.5 pt-2">
+        <div className="flex flex-col items-center gap-1.5 w-full px-1.5 pt-2 border-t" style={{ borderColor: 'var(--desk-border)' }}>
           {/* #18 Desktop Sidebar Collapse / Expand Toggle */}
           <button
             type="button"
@@ -361,78 +373,23 @@ export default function Sidebar({
           >
             {sidebarCollapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
           </button>
+
+          {/* #2.1 Unified Toolbox Popover (consolidates 8 secondary utility icons) */}
           <button
             type="button"
-            onClick={onOpenTags}
-            className="w-9 h-9 rounded-xl flex items-center justify-center transition cursor-pointer hover:opacity-80"
-            style={{ color: 'var(--desk-muted)' }}
-            title="全局标签 & 跨模块关系面板"
+            onClick={() => setToolboxOpen((v) => !v)}
+            className="w-9 h-9 rounded-xl flex items-center justify-center transition cursor-pointer hover:opacity-85"
+            style={{
+              backgroundColor: toolboxOpen ? 'var(--desk-accent-soft)' : 'transparent',
+              color: toolboxOpen ? 'var(--desk-accent-strong)' : 'var(--desk-muted)',
+            }}
+            title="工具箱（标签 / 文献 / 错题 / 体检 / 成就 / 自动化 / 手机同步 / 备份）"
+            aria-label="工具箱"
+            aria-expanded={toolboxOpen}
           >
-            <Hash className="w-4 h-4" />
+            <Boxes className="w-4 h-4" />
           </button>
-          <button
-            type="button"
-            onClick={onOpenLiterature}
-            className="w-9 h-9 rounded-xl flex items-center justify-center transition cursor-pointer hover:opacity-80"
-            style={{ color: 'var(--desk-muted)' }}
-            title="Mini Zotero 学术文献管理 (DOI / arXiv)"
-          >
-            <BookMarked className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            onClick={onOpenMistakes}
-            className="w-9 h-9 rounded-xl flex items-center justify-center transition cursor-pointer hover:opacity-80"
-            style={{ color: 'var(--desk-muted)' }}
-            title="AI 错题本与薄弱点复盘中心"
-          >
-            <Brain className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            onClick={onOpenHealthTrash}
-            className="w-9 h-9 rounded-xl flex items-center justify-center transition cursor-pointer hover:opacity-80"
-            style={{ color: 'var(--desk-muted)' }}
-            title="数据健康体检 & 全局 30 天回收站"
-          >
-            <ShieldCheck className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            onClick={onOpenAchievements}
-            className="w-9 h-9 rounded-xl flex items-center justify-center transition cursor-pointer hover:opacity-80"
-            style={{ color: 'var(--desk-muted)' }}
-            title="学习成就勋章 & 月度/年度报告"
-          >
-            <Trophy className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            onClick={onOpenAutomation}
-            className="w-9 h-9 rounded-xl flex items-center justify-center transition cursor-pointer hover:opacity-80"
-            style={{ color: 'var(--desk-muted)' }}
-            title="定时自动化工作流（本地规则引擎）"
-          >
-            <Workflow className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            onClick={onOpenSearch}
-            className="w-9 h-9 rounded-xl flex items-center justify-center transition cursor-pointer hover:opacity-80"
-            style={{ color: 'var(--desk-muted)' }}
-            title="全局搜索 (Ctrl+K)"
-          >
-            <Search className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            onClick={() => onOpenSettings('backup')}
-            className="w-9 h-9 rounded-xl flex items-center justify-center transition cursor-pointer hover:opacity-80"
-            style={{ color: 'var(--desk-muted)' }}
-            title="本地安全与备份设置"
-          >
-            <Shield className="w-4 h-4" />
-          </button>
+
           <button
             type="button"
             onClick={() => onOpenSettings('ai')}
@@ -444,6 +401,70 @@ export default function Sidebar({
           </button>
         </div>
       </nav>
+
+      {/* #2.1 Floating Toolbox Menu Popover (outside nav scroll container so never clipped) */}
+      {toolboxOpen && (
+        <>
+          <div className="fixed inset-0 z-[55]" onClick={() => setToolboxOpen(false)} />
+          <div
+            role="menu"
+            aria-label="工具箱菜单"
+            className="fixed left-[60px] bottom-4 z-[56] w-64 desk-card rounded-2xl border shadow-2xl p-2 space-y-0.5 view-enter"
+            style={{ borderColor: 'var(--desk-border-strong)', backgroundColor: 'var(--desk-card)' }}
+          >
+            <div className="px-2.5 py-1.5 flex items-center justify-between border-b mb-1" style={{ borderColor: 'var(--desk-border)' }}>
+              <span className="text-xs font-bold" style={{ color: 'var(--desk-text)' }}>工具箱</span>
+              <button
+                type="button"
+                onClick={() => setToolboxOpen(false)}
+                className="w-6 h-6 rounded-lg flex items-center justify-center cursor-pointer hover:opacity-75"
+                style={{ color: 'var(--desk-muted)' }}
+                aria-label="关闭工具箱"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            {[
+              { id: 'tags', icon: Hash, title: '全局标签与关系', desc: '汇总 7 大模块 #标签关联', run: () => onOpenTags?.() },
+              { id: 'literature', icon: BookMarked, title: '学术文献管理', desc: 'Mini Zotero · DOI / arXiv / BibTeX', run: () => onOpenLiterature?.() },
+              { id: 'mistakes', icon: Brain, title: 'AI 错题本复盘', desc: 'SM-2 间隔复习 · 变式题生成', run: () => onOpenMistakes?.() },
+              { id: 'health', icon: ShieldCheck, title: '数据体检与回收站', desc: '完整性检查 · 30 天统一还原', run: () => onOpenHealthTrash?.() },
+              { id: 'achievements', icon: Trophy, title: '成就勋章与报告', desc: '16 枚勋章 · 月/年度成长长图', run: () => onOpenAchievements?.() },
+              { id: 'automation', icon: Workflow, title: '定时自动化工作流', desc: '本地定时规则 · 快照提醒', run: () => onOpenAutomation?.() },
+              { id: 'mobile', icon: Smartphone, title: '手机随身同步', desc: 'LAN PWA · 扫码配对同步', run: () => onOpenSettings?.('mobile') },
+              { id: 'backup', icon: HardDrive, title: '本地存储与备份', desc: '镜像目录 · JSON 导出', run: () => onOpenSettings?.('backup') },
+            ].map((item) => {
+              const Icon = item.icon;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setToolboxOpen(false);
+                    item.run();
+                  }}
+                  className="w-full px-2.5 py-2 rounded-xl flex items-center gap-2.5 text-left cursor-pointer transition hover:opacity-90"
+                  style={{ color: 'var(--desk-text)' }}
+                  onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = 'var(--desk-accent-soft)'; }}
+                  onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = 'transparent'; }}
+                >
+                  <span
+                    className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0"
+                    style={{ backgroundColor: 'var(--desk-card-soft)', color: 'var(--desk-accent-strong)' }}
+                  >
+                    <Icon className="w-3.5 h-3.5" />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-xs font-semibold truncate">{item.title}</span>
+                    <span className="block text-[10px] truncate" style={{ color: 'var(--desk-muted)' }}>{item.desc}</span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </>
+      )}
 
       {/* Mobile overlay backdrop */}
       {mobileOpen && (

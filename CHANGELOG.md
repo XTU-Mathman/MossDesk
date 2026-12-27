@@ -2,6 +2,13 @@
 
 All notable changes to **MossDesk** are documented in this file.
 
+## [1.6.1] - 2026-12-27 — Left Navigation Rail Toolbox Popover Cleanup (`2.1`)
+
+### UI & Navigation Polish
+- **Consolidated Left Icon Rail (`src/components/Sidebar.jsx`)**: Reduced the crowded 10-icon bottom utility stack down to **3 clear buttons** — Collapse/Expand Sidebar, **Toolbox** popover (`Boxes`), and Settings — removing duplicate Search and confusing twin Shield icons.
+- **Floating Toolbox Popover**: Renders outside the scrollable rail (`fixed left-[60px] bottom-4`) so it is never clipped, displaying icons, clear Chinese titles, and concise descriptions for Global Tags, Academic Literature (Mini Zotero), AI Mistake Book, Data Health & 30-Day Trash, Achievements & Visual Report, Automation Workflows, Mobile LAN Sync (PWA), and Local Storage & Backup. Supports click-outside and `ESC` dismissal.
+- **Updated Headless E2E Suite (`scripts/e2e-suite.mjs`)**: Verified Achievements and all 4 hub modals via the new Toolbox menu (`10/10` assertions passed, `0` errors).
+
 ## [1.6.0] - 2026-12-27 — Hybrid Vector RAG, Streaming AI Agent, LAN Mobile PWA, Auto-Updater, Route Decomposition & Installer Slimming
 
 ### 1. True Hybrid Vector RAG (`server/ai/embeddings.js`, `server/routes/semanticSearch.js`)
