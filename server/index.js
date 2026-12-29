@@ -345,7 +345,10 @@ export function createMossServer() {
 
   function serveStatic(req, res, pathname) {
     if (!fs.existsSync(DIST_DIR)) {
-      res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.writeHead(200, {
+        'Content-Type': 'text/plain; charset=utf-8',
+        'X-Content-Type-Options': 'nosniff',
+      });
       res.end('MossDesk backend is running. Run "npm run build" or use Vite dev server.');
       return;
     }

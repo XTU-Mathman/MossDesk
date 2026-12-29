@@ -23,9 +23,9 @@ jobs:
         run: npm run typecheck
       - name: Run unit & migration tests (node:test)
         run: npm run test:unit
-      - name: Run API regression tests
-        run: npm test
       - name: Build production frontend
         run: npm run build
+      - name: Run API regression tests
+        run: npm test
       - name: Run headless Chromium E2E tests
         run: npm run test:e2e
