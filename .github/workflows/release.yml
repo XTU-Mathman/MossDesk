@@ -1,0 +1,88 @@
+name: MossDesk Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Verify tag matches package.json version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $tagVer = "${{ github.ref_name }}" -replace '^v', ''
+          $pkgVer = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          if ($tagVer -ne $pkgVer) {
+            Write-Error "Tag version ($tagVer) does not match package.json version ($pkgVer)"
+            exit 1
+          }
+          Write-Host "Version check passed: v$pkgVer"
+
+      - name: Lint code (ESLint)
+        run: npm run lint
+
+      - name: Typecheck core modules (checkJs)
+        run: npm run typecheck
+
+      - name: Run unit & migration tests (node:test)
+        run: npm run test:unit
+
+      - name: Run API regression tests
+        run: npm test
+
+      - name: Build production frontend
+        run: npm run build
+
+      - name: Run headless Chromium E2E tests
+        run: npm run test:e2e
+
+      - name: Build Windows NSIS installer, Portable exe & latest.yml
+        run: npx electron-builder --win nsis portable --publish never
+
+      - name: Verify release artifacts
+        shell: pwsh
+        run: |
+          $required = @(
+            'release/latest.yml',
+            'release/MossDesk-Setup-*.exe',
+            'release/MossDesk-Setup-*.exe.blockmap',
+            'release/MossDesk-*.exe'
+          )
+          foreach ($pat in $required) {
+            $hits = Get-ChildItem -Path $pat -ErrorAction SilentlyContinue
+            if (-not $hits) {
+              Write-Error "Missing expected artifact: $pat"
+              exit 1
+            }
+          }
+          Get-ChildItem release/ | Select-Object Name, Length
+
+      - name: Publish GitHub Release with installers
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            release/MossDesk-Setup-*.exe
+            release/MossDesk-Setup-*.exe.blockmap
+            release/MossDesk-*.exe
+            release/latest.yml
+          generate_release_notes: true
+          make_latest: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -1,8 +1,8 @@
-# MossDesk v1.6.1 — 本地优先 · 高颜值个人 AI 学习与科研桌面工作台
+# MossDesk v1.6.2 — 本地优先 · 高颜值个人 AI 学习与科研桌面工作台
 
 > **100% 本地数据主权 · 零强制云订阅 · 自带 AI Key（BYOK）· 开箱即用的全链路个人成长操作系统**
 
-[![Version](https://img.shields.io/badge/version-v1.6.1-5e8b49?style=flat-square)](https://github.com/XTU-Mathman/MossDesk/releases/tag/v1.6.1)
+[![Version](https://img.shields.io/badge/version-v1.6.2-5e8b49?style=flat-square)](https://github.com/XTU-Mathman/MossDesk/releases/tag/v1.6.2)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](./LICENSE)
 [![Electron](https://img.shields.io/badge/Electron-45-47848F?style=flat-square&logo=electron&logoColor=white)](https://www.electronjs.org/)
 [![React](https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=black)](https://react.dev/)
@@ -72,8 +72,8 @@
 
 ### 方式一：直接下载 Windows 正式版安装包（推荐）
 前往 [GitHub Releases](https://github.com/XTU-Mathman/MossDesk/releases/latest) 下载：
-- `MossDesk Setup 1.6.1.exe`（标准安装程序，自动创建桌面快捷方式，内置 `electron-updater` 自动更新检查）
-- `MossDesk 1.6.1.exe`（免安装绿色便携版，双击即用）
+- `MossDesk-Setup-1.6.2.exe`（标准安装程序，约 `126 MB`，内置 `electron-updater` 在线自动更新）
+- `MossDesk-1.6.2.exe`（免安装绿色便携版，约 `116 MB`，双击即用）
 
 ### 方式二：源码运行 / 自行打包（开发者）
 环境要求：**Node.js >= 24**（内置 `node:sqlite`，零 C++ 原生编译依赖）

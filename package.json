@@ -1,6 +1,6 @@
 {
   "name": "mossdesk",
-  "version": "1.6.1",
+  "version": "1.6.2",
   "private": true,
   "type": "module",
   "main": "electron/main.mjs",
@@ -41,12 +41,10 @@
       "dist/**/*",
       "electron/**/*",
       "server/**/*",
-      "public/**/*",
       "build/icon.png",
       "build/icon.ico",
       "package.json",
       "!**/*.map",
-      "!node_modules/{mermaid,elkjs,cytoscape,cytoscape-*,katex,pdfjs-dist,lucide-react,highlight.js,marked,react,react-dom,dompurify,@mermaid-js,d3,d3-*,lodash,lodash-es,dagre,dagre-d3-es,cose-*,chevrotain,@chevrotain,khroma,stylis,dayjs,uuid,zod,tslib,mdast-*,micromark-*,unified,remark-*,rehype-*,roughjs,web-worker,fast-xml-parser,commander,entities}/**/*",
       "!node_modules/**/*.{d.ts,md,ts,flow,map}"
     ],
     "asarUnpack": [
@@ -75,33 +73,37 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "MossDesk"
+      "shortcutName": "MossDesk",
+      "artifactName": "MossDesk-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "MossDesk-${version}.${ext}"
     }
   },
   "dependencies": {
-    "dompurify": "^3.5.2",
     "electron-updater": "^6.8.11",
-    "highlight.js": "^11.12.0",
     "jszip": "^3.10.2",
-    "katex": "^0.19.1",
-    "lucide-react": "^0.511.0",
-    "marked": "^15.0.7",
-    "mermaid": "^12.4.1",
-    "pdfjs-dist": "^6.5.438",
-    "qrcode": "^1.5.4",
-    "react": "^19.1.0",
-    "react-dom": "^19.1.0"
+    "qrcode": "^1.5.4"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@tailwindcss/vite": "^4.1.4",
     "@types/node": "^26.6.12",
     "@vitejs/plugin-react": "^4.4.1",
+    "dompurify": "^3.5.2",
     "electron": "^45.7.0",
     "electron-builder": "^26.18.0",
     "eslint": "^10.17.0",
     "eslint-plugin-react-hooks": "^7.1.1",
     "globals": "^17.15.1",
+    "highlight.js": "^11.12.0",
+    "katex": "^0.19.1",
+    "lucide-react": "^0.511.0",
+    "marked": "^15.0.7",
+    "mermaid": "^12.4.1",
+    "pdfjs-dist": "^6.5.438",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
     "tailwindcss": "^4.1.4",
     "typescript": "^7.1.2",
     "vite": "^6.3.2"

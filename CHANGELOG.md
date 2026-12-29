@@ -2,6 +2,21 @@
 
 All notable changes to **MossDesk** are documented in this file.
 
+## [1.6.2] - 2026-12-29 — Tag Auto-Release CI (`electron-updater`) & Secondary Installer Slimming (−47.2 MB)
+
+### 1. GitHub Actions Tag Auto-Release Workflow (`.github/workflows/release.yml`, `A2`)
+- Added `.github/workflows/release.yml` triggered on `push: tags: ['v*']` (plus `workflow_dispatch`), validating tag/package version equality, running all 6 quality gates (`lint` / `typecheck` / `test:unit` / `test` / `build` / `test:e2e`), building Windows NSIS + Portable + `.blockmap` + `latest.yml`, and publishing them automatically to GitHub Releases via `softprops/action-gh-release@v2`.
+- Standardized hyphenated artifact names (`nsis.artifactName: "MossDesk-Setup-${version}.${ext}"`, `portable.artifactName: "MossDesk-${version}.${ext}"`) so `latest.yml` (`url` / `path`) matches GitHub Release asset URLs byte-for-byte for `electron-updater`.
+
+### 2. Secondary Installer Slimming (`A3`)
+- Updated `server/routes/mobileLan.js` (`resolveMobileAsset`) to serve mobile PWA assets from Vite's built `dist/` first (falling back to `public/`), eliminating duplicate `public/**/*` (`25.41 MB` of audio) inside `app.asar`.
+- Moved 9 frontend-only build dependencies (`dompurify`, `highlight.js`, `katex`, `lucide-react`, `marked`, `mermaid`, `pdfjs-dist`, `react`, `react-dom`) from `dependencies` to `devDependencies`, leaving only the 3 true runtime dependencies (`electron-updater`, `jszip`, `qrcode`).
+- Optimized the 15 offline ambient MP3 files in `public/sounds/` to clean 96 kbps / 44.1 kHz (`25.41 MB → 13.76 MB`, −45.8%; already-optimal `cafe.mp3`, `chime-bowl.mp3`, `clock.mp3` kept untouched).
+- **Measured reductions**: `app.asar` **`79.71 MB → 37.03 MB`** (−53.5%), `MossDesk-Setup.exe` **`173.3 MB → 126.1 MB`** (−47.2 MB / −27.2%, −99.4 MB vs `v1.3.1`), `MossDesk.exe` portable **`137.6 MB → 116.1 MB`** (−21.5 MB / −15.6%), and `electron-builder` time dropped `3m33s → 2m42s` (−24%).
+
+### 3. Regression Guards (`scripts/unit.test.mjs`)
+- Added a 6th unit test verifying `release.yml`, no duplicate `public/**/*` in `build.files`, minimal `dependencies`, hyphenated `artifactName`, and all 15 ambient MP3 files totaling `< 15 MB`.
+
 ## [1.6.1] - 2026-12-27 — Left Navigation Rail Toolbox Popover Cleanup (`2.1`)
 
 ### UI & Navigation Polish

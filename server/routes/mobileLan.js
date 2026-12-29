@@ -104,6 +104,18 @@ function jsonReply(res, status, data) {
   res.end(JSON.stringify(data));
 }
 
+/**
+ * Resolve mobile PWA assets from Vite's built `dist/` first (so `public/`
+ * does not need to be duplicated inside `app.asar`), falling back to `public/`.
+ * @param {string} projectRoot
+ * @param {string} filename
+ */
+function resolveMobileAsset(projectRoot, filename) {
+  const distPath = path.join(projectRoot, 'dist', filename);
+  if (fs.existsSync(distPath)) return distPath;
+  return path.join(projectRoot, 'public', filename);
+}
+
 function startLanListener({ db, dataDir, projectRoot, port }) {
   return new Promise((resolve, reject) => {
     if (lanServer && lanActivePort === port) return resolve(port);
@@ -115,7 +127,7 @@ function startLanListener({ db, dataDir, projectRoot, port }) {
           const method = req.method || 'GET';
 
           if (method === 'GET' && (pathname === '/' || pathname === '/mobile')) {
-            const htmlPath = path.join(projectRoot, 'public', 'mobile.html');
+            const htmlPath = resolveMobileAsset(projectRoot, 'mobile.html');
             if (!fs.existsSync(htmlPath)) return jsonReply(res, 404, { error: 'mobile.html 缺失' });
             res.writeHead(200, {
               'Content-Type': 'text/html; charset=utf-8',
@@ -128,7 +140,7 @@ function startLanListener({ db, dataDir, projectRoot, port }) {
           }
 
           if (method === 'GET' && pathname === '/manifest.webmanifest') {
-            const p = path.join(projectRoot, 'public', 'manifest.webmanifest');
+            const p = resolveMobileAsset(projectRoot, 'manifest.webmanifest');
             if (!fs.existsSync(p)) return jsonReply(res, 404, { error: 'manifest missing' });
             res.writeHead(200, { 'Content-Type': 'application/manifest+json; charset=utf-8' });
             fs.createReadStream(p).pipe(res);
@@ -136,7 +148,7 @@ function startLanListener({ db, dataDir, projectRoot, port }) {
           }
 
           if (method === 'GET' && pathname === '/sw.js') {
-            const p = path.join(projectRoot, 'public', 'sw.js');
+            const p = resolveMobileAsset(projectRoot, 'sw.js');
             if (!fs.existsSync(p)) return jsonReply(res, 404, { error: 'sw missing' });
             res.writeHead(200, {
               'Content-Type': 'application/javascript; charset=utf-8',

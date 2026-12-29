@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 
 import {
   decryptSecret,
@@ -138,4 +140,30 @@ test('vaultUtils & constants: 3-level nested groups, file kinds, tag parsing and
   assert.equal(formatBytes(0), '0 B');
   assert.equal(formatBytes(2048), '2.0 KB');
   assert.equal(formatBytes(1024 * 1024 * 5), '5.00 MB');
+});
+
+test('release & packaging guards: release.yml, no duplicate public/**/*, hyphenated artifactName & slimmed sounds', () => {
+  const root = process.cwd();
+  const relWorkflowPath = path.join(root, '.github', 'workflows', 'release.yml');
+  assert.equal(fs.existsSync(relWorkflowPath), true, '.github/workflows/release.yml must exist');
+  const relWorkflow = fs.readFileSync(relWorkflowPath, 'utf8');
+  assert.ok(relWorkflow.includes('tags:'), 'release.yml must trigger on tags');
+  assert.ok(relWorkflow.includes('latest.yml'), 'release.yml must publish latest.yml for electron-updater');
+  assert.ok(relWorkflow.includes('electron-builder'), 'release.yml must run electron-builder');
+
+  const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+  assert.ok(!pkg.build.files.includes('public/**/*'), 'build.files must not duplicate public/**/* (already copied into dist/)');
+  assert.equal(pkg.build.nsis.artifactName, 'MossDesk-Setup-${version}.${ext}');
+  assert.deepEqual(Object.keys(pkg.dependencies).sort(), ['electron-updater', 'jszip', 'qrcode']);
+
+  const soundsDir = path.join(root, 'public', 'sounds');
+  const mp3s = fs.readdirSync(soundsDir).filter((f) => f.endsWith('.mp3'));
+  assert.equal(mp3s.length, 15, 'All 15 ambient MP3 files must remain present');
+  let totalBytes = 0;
+  for (const name of mp3s) {
+    const size = fs.statSync(path.join(soundsDir, name)).size;
+    assert.ok(size > 10 * 1024, `${name} must be non-empty (>10KB)`);
+    totalBytes += size;
+  }
+  assert.ok(totalBytes < 15 * 1024 * 1024, `public/sounds must be < 15 MB, got ${(totalBytes / 1024 / 1024).toFixed(2)} MB`);
 });
